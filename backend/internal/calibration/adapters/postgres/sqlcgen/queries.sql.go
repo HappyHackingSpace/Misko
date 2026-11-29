@@ -12,11 +12,11 @@ import (
 const createCalibration = `-- name: CreateCalibration :one
 INSERT INTO misko.calibrations (environment_revision_id, test_subject_id, recording_id, trial_id, video_asset_id, supersedes_id, camera_id, frame_width, frame_height,
     crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform,
-    fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by)
+    fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, method, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
     $10, $11, $12, $13, $14, $15, $16, $17, $18,
-    $19, $20, $21, $22, $23, $24, $25, $26)
-RETURNING id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id
+    $19, $20, $21, $22, $23, $24, $25, $26, $27)
+RETURNING id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id, method
 `
 
 type CreateCalibrationParams struct {
@@ -45,6 +45,7 @@ type CreateCalibrationParams struct {
 	AlgorithmVersion      string
 	Status                string
 	RejectionReason       *string
+	Method                string
 	CreatedBy             string
 }
 
@@ -75,6 +76,7 @@ func (q *Queries) CreateCalibration(ctx context.Context, arg CreateCalibrationPa
 		arg.AlgorithmVersion,
 		arg.Status,
 		arg.RejectionReason,
+		arg.Method,
 		arg.CreatedBy,
 	)
 	var i MiskoCalibration
@@ -108,6 +110,7 @@ func (q *Queries) CreateCalibration(ctx context.Context, arg CreateCalibrationPa
 		&i.TrialID,
 		&i.VideoAssetID,
 		&i.ChainID,
+		&i.Method,
 	)
 	return i, err
 }
@@ -139,7 +142,7 @@ func (q *Queries) CreateCalibrationZone(ctx context.Context, arg CreateCalibrati
 }
 
 const getCalibration = `-- name: GetCalibration :one
-SELECT id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id FROM misko.calibrations WHERE id = $1
+SELECT id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id, method FROM misko.calibrations WHERE id = $1
 `
 
 func (q *Queries) GetCalibration(ctx context.Context, id string) (MiskoCalibration, error) {
@@ -175,6 +178,7 @@ func (q *Queries) GetCalibration(ctx context.Context, id string) (MiskoCalibrati
 		&i.TrialID,
 		&i.VideoAssetID,
 		&i.ChainID,
+		&i.Method,
 	)
 	return i, err
 }
@@ -422,7 +426,7 @@ func (q *Queries) ListEffective(ctx context.Context, testID string) ([]ListEffec
 }
 
 const listEnvironmentCalibrations = `-- name: ListEnvironmentCalibrations :many
-SELECT id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id FROM misko.calibrations
+SELECT id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id, method FROM misko.calibrations
 WHERE environment_revision_id = $1 AND test_subject_id IS NULL AND trial_id IS NULL
 ORDER BY created_at, id
 `
@@ -466,6 +470,7 @@ func (q *Queries) ListEnvironmentCalibrations(ctx context.Context, environmentRe
 			&i.TrialID,
 			&i.VideoAssetID,
 			&i.ChainID,
+			&i.Method,
 		); err != nil {
 			return nil, err
 		}
@@ -478,7 +483,7 @@ func (q *Queries) ListEnvironmentCalibrations(ctx context.Context, environmentRe
 }
 
 const listOverrides = `-- name: ListOverrides :many
-SELECT id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id FROM misko.calibrations WHERE test_subject_id = $1 ORDER BY created_at, id
+SELECT id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id, method FROM misko.calibrations WHERE test_subject_id = $1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListOverrides(ctx context.Context, testSubjectID *string) ([]MiskoCalibration, error) {
@@ -520,6 +525,7 @@ func (q *Queries) ListOverrides(ctx context.Context, testSubjectID *string) ([]M
 			&i.TrialID,
 			&i.VideoAssetID,
 			&i.ChainID,
+			&i.Method,
 		); err != nil {
 			return nil, err
 		}
@@ -532,7 +538,7 @@ func (q *Queries) ListOverrides(ctx context.Context, testSubjectID *string) ([]M
 }
 
 const listTrialCalibrations = `-- name: ListTrialCalibrations :many
-SELECT id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id FROM misko.calibrations WHERE trial_id = $1 ORDER BY created_at, id
+SELECT id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id, method FROM misko.calibrations WHERE trial_id = $1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListTrialCalibrations(ctx context.Context, trialID *string) ([]MiskoCalibration, error) {
@@ -574,6 +580,7 @@ func (q *Queries) ListTrialCalibrations(ctx context.Context, trialID *string) ([
 			&i.TrialID,
 			&i.VideoAssetID,
 			&i.ChainID,
+			&i.Method,
 		); err != nil {
 			return nil, err
 		}
@@ -647,6 +654,38 @@ type LockTestSubjectRefRow struct {
 func (q *Queries) LockTestSubjectRef(ctx context.Context, arg LockTestSubjectRefParams) (LockTestSubjectRefRow, error) {
 	row := q.db.QueryRow(ctx, lockTestSubjectRef, arg.TestID, arg.ID)
 	var i LockTestSubjectRefRow
+	err := row.Scan(
+		&i.ID,
+		&i.TestID,
+		&i.EnvironmentRevisionID,
+		&i.ParadigmKey,
+		&i.ParadigmVersion,
+		&i.Parameters,
+	)
+	return i, err
+}
+
+const lockTestSubjectRefByID = `-- name: LockTestSubjectRefByID :one
+SELECT s.id, s.test_id, s.environment_revision_id, s.paradigm_key, s.paradigm_version, e.parameters
+FROM misko.test_subjects s
+JOIN misko.environment_revisions e ON e.id = s.environment_revision_id
+WHERE s.id = $1
+FOR NO KEY UPDATE OF s
+`
+
+type LockTestSubjectRefByIDRow struct {
+	ID                    string
+	TestID                string
+	EnvironmentRevisionID string
+	ParadigmKey           string
+	ParadigmVersion       int32
+	Parameters            []byte
+}
+
+// LockTestSubjectRef for an automatic calibration, which knows only the animal.
+func (q *Queries) LockTestSubjectRefByID(ctx context.Context, id string) (LockTestSubjectRefByIDRow, error) {
+	row := q.db.QueryRow(ctx, lockTestSubjectRefByID, id)
+	var i LockTestSubjectRefByIDRow
 	err := row.Scan(
 		&i.ID,
 		&i.TestID,

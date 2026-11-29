@@ -71,6 +71,7 @@ func newModules(pool *pgxpool.Pool, objects mediaapp.ObjectStore, settings media
 	m.analysis = analysisapp.New(analysisapp.Dependencies{
 		Store: analysispostgres.NewStore(pool), Objects: analysisObjectStore, Sources: analysisSources{m.media},
 		Calibrations: analysisCalibrations{m.calibration}, Catalog: analysiscatalog.New(), Tokens: analysistoken.New(), Listener: listener,
+		Calibrator: analysisCalibrator{m.calibration},
 	}, analysisapp.Settings{
 		Lease: analysisLease, MaxAttempts: analysisMaxAttempts, UploadTTL: settings.UploadTTL, ReadTTL: settings.ReadTTL, MaxOutputBytes: settings.MaxBytes,
 		MaxTrajectoryBytes: analysisMaxTrajectoryBytes,
@@ -140,9 +141,10 @@ func logTick(ctx context.Context, logger *slog.Logger, r TickReport, err error) 
 	for _, skipped := range append(r.SubjectAnalysis.Skipped, r.Trials.Skipped...) {
 		logger.WarnContext(ctx, "analysis scheduler skipped a candidate", "error", skipped)
 	}
-	if r.Analysis.Requeued+r.Analysis.Failed+r.SubjectAnalysis.Submitted+r.SubjectAnalysis.Opened+r.Trials.Submitted > 0 {
+	if r.Analysis.Requeued+r.Analysis.Failed+r.SubjectAnalysis.Submitted+r.SubjectAnalysis.Opened+r.SubjectAnalysis.Calibrations+r.Trials.Submitted > 0 {
 		logger.InfoContext(ctx, "analysis scheduler tick", "requeued", r.Analysis.Requeued, "failed", r.Analysis.Failed,
-			"submitted", r.SubjectAnalysis.Submitted, "opened", r.SubjectAnalysis.Opened, "trialsSubmitted", r.Trials.Submitted,
+			"submitted", r.SubjectAnalysis.Submitted, "opened", r.SubjectAnalysis.Opened, "calibrations", r.SubjectAnalysis.Calibrations,
+			"trialsSubmitted", r.Trials.Submitted,
 			"skipped", len(r.SubjectAnalysis.Skipped)+len(r.Trials.Skipped))
 	}
 }
@@ -215,6 +217,37 @@ func (a analysisCalibrations) Calibration(ctx context.Context, id string) (analy
 		out.Zones = append(out.Zones, analysisdomain.Zone{Key: z.Key, Pixels: shape(z.Pixels), Centimeters: shape(z.Centimeters)})
 	}
 	return out, nil
+}
+
+// automaticCamera names the camera of an automatic calibration: nobody
+// entered one, and the animal's video is the only setup it applies to.
+const automaticCamera = "automatic"
+
+// analysisCalibrator stores a worker's detection through the calibration
+// module's port, on the whole frame of the video.
+type analysisCalibrator struct{ calibration *calibrationapp.Service }
+
+func (a analysisCalibrator) CalibrateTestSubject(ctx context.Context, testSubjectID, recordingID, createdBy string, d analysisdomain.Detection) (string, error) {
+	in := calibrationdomain.Input{CameraID: automaticCamera, FrameWidth: d.FrameWidth, FrameHeight: d.FrameHeight,
+		Crop:  calibrationdomain.Rect{Width: d.FrameWidth, Height: d.FrameHeight},
+		Plane: calibrationdomain.Plane(d.Calibration.MeasurementPlane), Fit: correspondences(d.Calibration.FitPoints),
+		Check: correspondences(d.Calibration.CheckPoints)}
+	c, err := a.calibration.CalibrateAutomatically(ctx, testSubjectID, recordingID, createdBy, in)
+	if errors.Is(err, calibrationapp.ErrAutomaticRefused) {
+		return "", fmt.Errorf("%w: %v", analysisapp.ErrDetectionRefused, err)
+	}
+	if err != nil {
+		return "", err
+	}
+	return c.ID, nil
+}
+
+func correspondences(points []analysisdomain.DetectedPoint) []calibrationdomain.Correspondence {
+	out := make([]calibrationdomain.Correspondence, 0, len(points))
+	for _, p := range points {
+		out = append(out, calibrationdomain.Correspondence{PixelX: p.PixelX, PixelY: p.PixelY, WorldX: p.WorldX, WorldY: p.WorldY})
+	}
+	return out
 }
 
 func shape(s calibrationdomain.Shape) analysisdomain.Shape {

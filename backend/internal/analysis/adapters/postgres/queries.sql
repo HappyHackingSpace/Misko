@@ -164,8 +164,15 @@ INSERT INTO misko.calibration_proposals (paradigm_key, paradigm_version, paramet
 VALUES (@paradigm_key, @paradigm_version, @parameters, @frame, @frame_type, 'QUEUED', @created_by)
 RETURNING *;
 
+-- One automatic calibration per animal and video: a repeated request inserts nothing.
+-- name: InsertVideoProposal :execrows
+INSERT INTO misko.calibration_proposals (paradigm_key, paradigm_version, parameters, video_asset_id, test_subject_id, recording_id, status, created_by)
+VALUES (@paradigm_key, @paradigm_version, @parameters, @video_asset_id, @test_subject_id, @recording_id, 'QUEUED', @created_by)
+ON CONFLICT (test_subject_id, recording_id) WHERE test_subject_id IS NOT NULL DO NOTHING;
+
+-- Proposals on a video are the record that the video was tried and are kept.
 -- name: DeleteProposalsBefore :exec
-DELETE FROM misko.calibration_proposals WHERE created_at < @before::timestamptz;
+DELETE FROM misko.calibration_proposals WHERE created_at < @before::timestamptz AND video_asset_id IS NULL;
 
 -- name: GetProposal :one
 SELECT * FROM misko.calibration_proposals WHERE id = @id;
@@ -190,6 +197,7 @@ WHERE status = 'RUNNING' AND lease_expires_at <= @now::timestamptz AND attempt >
 -- name: UpdateProposal :one
 UPDATE misko.calibration_proposals
 SET status = @status, attempt = @attempt, worker_id = sqlc.narg(worker_id), lease_expires_at = sqlc.narg(lease_expires_at),
-    result = sqlc.narg(result), failure_reason = sqlc.narg(failure_reason), finished_at = sqlc.narg(finished_at)
+    result = sqlc.narg(result), failure_reason = sqlc.narg(failure_reason), finished_at = sqlc.narg(finished_at),
+    calibration_id = sqlc.narg(calibration_id)
 WHERE id = @id
 RETURNING *;

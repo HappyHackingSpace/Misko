@@ -71,6 +71,21 @@ func (s *Store) ReadyTestSubjects(ctx context.Context, calibrated []string) ([]d
 	return out, nil
 }
 
+func (s *Store) Uncalibrated(ctx context.Context, automatic []string) ([]domain.Uncalibrated, error) {
+	rows, err := s.queries.Uncalibrated(ctx, automatic)
+	if err != nil {
+		return nil, fmt.Errorf("uncalibrated test subjects: %w", err)
+	}
+	out := make([]domain.Uncalibrated, 0, len(rows))
+	for _, r := range rows {
+		// Detection needs the arena only, never the session.
+		params, invalid := parameters(r.Parameters, []byte("{}"))
+		out = append(out, domain.Uncalibrated{TestSubjectID: r.TestSubjectID, RecordingID: r.RecordingID, VideoAssetID: r.VideoAssetID,
+			ParadigmKey: r.ParadigmKey, ParadigmVersion: int(r.ParadigmVersion), Parameters: params, CreatedBy: r.CreatedBy, Invalid: invalid})
+	}
+	return out, nil
+}
+
 func (s *Store) Candidate(ctx context.Context, testSubjectID string) (domain.Candidate, error) {
 	if !pgtx.ValidUUID(testSubjectID) {
 		return domain.Candidate{}, application.ErrTestSubjectNotFound

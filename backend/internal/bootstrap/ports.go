@@ -39,6 +39,11 @@ func (p subjectAnalysisPort) Submit(ctx context.Context, r subjectanalysisdomain
 	return subjectJob(job), nil
 }
 
+func (p subjectAnalysisPort) RequestCalibration(ctx context.Context, u subjectanalysisdomain.Uncalibrated) (bool, error) {
+	return p.analysis.RequestVideoProposal(ctx, analysisapp.VideoProposalRequest{ParadigmKey: u.ParadigmKey, ParadigmVersion: u.ParadigmVersion,
+		Parameters: u.Parameters, VideoAssetID: u.VideoAssetID, TestSubjectID: u.TestSubjectID, RecordingID: u.RecordingID, CreatedBy: u.CreatedBy})
+}
+
 func (p subjectAnalysisPort) Jobs(ctx context.Context, ids []string) ([]subjectanalysisdomain.Job, error) {
 	jobs, err := p.analysis.Jobs(ctx, ids)
 	if err != nil {

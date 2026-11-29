@@ -16,6 +16,14 @@ JOIN misko.environment_revisions e ON e.id = s.environment_revision_id
 WHERE s.test_id = @test_id AND s.id = @id
 FOR NO KEY UPDATE OF s;
 
+-- LockTestSubjectRef for an automatic calibration, which knows only the animal.
+-- name: LockTestSubjectRefByID :one
+SELECT s.id, s.test_id, s.environment_revision_id, s.paradigm_key, s.paradigm_version, e.parameters
+FROM misko.test_subjects s
+JOIN misko.environment_revisions e ON e.id = s.environment_revision_id
+WHERE s.id = @id
+FOR NO KEY UPDATE OF s;
+
 -- name: GetCurrentVideo :one
 SELECT r.id, a.status
 FROM misko.current_recordings r
@@ -92,10 +100,10 @@ ORDER BY s.created_at, s.id;
 -- name: CreateCalibration :one
 INSERT INTO misko.calibrations (environment_revision_id, test_subject_id, recording_id, trial_id, video_asset_id, supersedes_id, camera_id, frame_width, frame_height,
     crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform,
-    fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by)
+    fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, method, created_by)
 VALUES (@environment_revision_id, sqlc.narg(test_subject_id), sqlc.narg(recording_id), sqlc.narg(trial_id), sqlc.narg(video_asset_id), sqlc.narg(supersedes_id), @camera_id, @frame_width, @frame_height,
     @crop_x, @crop_y, @crop_width, @crop_height, sqlc.narg(reference_frame_us), @measurement_plane, @fit_points, @check_points, @transform,
-    @fit_rms_error_cm, @check_rms_error_cm, @check_max_error_cm, @tolerance_cm, @algorithm_version, @status, sqlc.narg(rejection_reason), @created_by)
+    @fit_rms_error_cm, @check_rms_error_cm, @check_max_error_cm, @tolerance_cm, @algorithm_version, @status, sqlc.narg(rejection_reason), @method, @created_by)
 RETURNING *;
 
 -- name: CreateCalibrationZone :exec

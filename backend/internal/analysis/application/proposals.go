@@ -17,7 +17,34 @@ const (
 	proposalLease = 2 * time.Minute
 	// Proposals are suggestions for a form being filled now; older ones are deleted.
 	proposalTTL = 24 * time.Hour
+	// A proposal on a video is downloaded before detection.
+	videoProposalLease = 15 * time.Minute
 )
+
+// ErrDetectionRefused means a worker's detection cannot become a calibration:
+// its points are invalid, or the animal's video was calibrated or replaced
+// meanwhile.
+var ErrDetectionRefused = errors.New("the detection cannot be stored as a calibration")
+
+// AutoCalibrator stores what a worker measured on a stored video as the
+// calibration of the animal on that video.
+type AutoCalibrator interface {
+	// CalibrateTestSubject returns the id of the stored calibration, VALID or
+	// REJECTED, or an error wrapping ErrDetectionRefused.
+	CalibrateTestSubject(ctx context.Context, testSubjectID, recordingID, createdBy string, d domain.Detection) (string, error)
+}
+
+// VideoProposalRequest asks for the automatic calibration of one animal of a
+// test on a recording of that test.
+type VideoProposalRequest struct {
+	ParadigmKey     string
+	ParadigmVersion int
+	Parameters      map[string]float64
+	VideoAssetID    string
+	TestSubjectID   string
+	RecordingID     string
+	CreatedBy       string
+}
 
 // RequestProposal queues detection on a reference frame for anyone who may
 // calibrate an environment, a test animal or a trial.
@@ -42,6 +69,42 @@ func (s *Service) RequestProposal(ctx context.Context, actor access.Actor, key s
 	return s.store.CreateProposal(ctx, p)
 }
 
+// RequestVideoProposal queues an automatic calibration once per animal and
+// video and reports whether it was new. It is a port: the requester has
+// decided the animal is waiting for a calibration.
+func (s *Service) RequestVideoProposal(ctx context.Context, r VideoProposalRequest) (bool, error) {
+	p, err := domain.NewVideoProposal(r.ParadigmKey, r.ParadigmVersion, r.Parameters, r.VideoAssetID, r.TestSubjectID, r.RecordingID, r.CreatedBy)
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.catalog.Contract(r.ParadigmKey, r.ParadigmVersion); errors.Is(err, ErrUnknownCapability) {
+		return false, domain.ErrInvalidProposal
+	} else if err != nil {
+		return false, err
+	}
+	return s.store.CreateVideoProposal(ctx, p)
+}
+
+// ProposalVideoURL signs a read of the video a claimed proposal detects on,
+// or returns "" for a proposal on a reference frame.
+func (s *Service) ProposalVideoURL(ctx context.Context, p domain.Proposal) (string, error) {
+	if !p.OnVideo() {
+		return "", nil
+	}
+	if s.objects == nil {
+		return "", ErrStorageNotConfigured
+	}
+	video, err := s.sources.Source(ctx, p.VideoAssetID)
+	if err != nil {
+		return "", err
+	}
+	url, err := s.objects.ReadURL(ctx, video.ObjectName, video.Generation, s.now().Add(s.settings.ReadTTL))
+	if err != nil {
+		return "", fmt.Errorf("sign proposal video read: %w", err)
+	}
+	return url, nil
+}
+
 func (s *Service) Proposal(ctx context.Context, actor access.Actor, id string) (domain.Proposal, error) {
 	if err := actor.Require(access.Read); err != nil {
 		return domain.Proposal{}, err
@@ -62,7 +125,11 @@ func (s *Service) ClaimProposal(ctx context.Context, w domain.Worker) (domain.Pr
 		if err != nil {
 			return err
 		}
-		claimed, err := p.Claim(w.ID, now, proposalLease)
+		lease := proposalLease
+		if p.OnVideo() {
+			lease = videoProposalLease
+		}
+		claimed, err := p.Claim(w.ID, now, lease)
 		if err != nil {
 			return err
 		}
@@ -72,7 +139,8 @@ func (s *Service) ClaimProposal(ctx context.Context, w domain.Worker) (domain.Pr
 	return out, err
 }
 
-// CompleteProposal stores the answer of the worker holding the attempt.
+// CompleteProposal stores the answer of the worker holding the attempt. The
+// answer to a proposal on a video becomes the animal's calibration.
 func (s *Service) CompleteProposal(ctx context.Context, w domain.Worker, id string, attempt int, result json.RawMessage) (domain.Proposal, error) {
 	now := s.clock()
 	var out domain.Proposal
@@ -85,10 +153,38 @@ func (s *Service) CompleteProposal(ctx context.Context, w domain.Worker, id stri
 		if err != nil {
 			return err
 		}
+		if done, err = s.calibrate(ctx, done, now); err != nil {
+			return err
+		}
 		if out, err = tx.UpdateProposal(ctx, done); err != nil {
 			return fmt.Errorf("store proposal result: %w", err)
 		}
 		return nil
 	})
 	return out, err
+}
+
+// calibrate stores the detection of an answered proposal on a video as a
+// calibration. A refused detection fails the proposal with the reason; the
+// animal then waits for a manual calibration.
+func (s *Service) calibrate(ctx context.Context, p domain.Proposal, now time.Time) (domain.Proposal, error) {
+	if !p.OnVideo() || s.calibrator == nil {
+		return p, nil
+	}
+	d, err := p.Detection()
+	if err != nil {
+		return p.Refuse(domain.ReasonInvalidDetection, now), nil
+	}
+	if !d.Detected {
+		return p, nil
+	}
+	id, err := s.calibrator.CalibrateTestSubject(ctx, p.TestSubjectID, p.RecordingID, p.CreatedBy, d)
+	if errors.Is(err, ErrDetectionRefused) {
+		return p.Refuse(err.Error(), now), nil
+	}
+	if err != nil {
+		return domain.Proposal{}, fmt.Errorf("store automatic calibration: %w", err)
+	}
+	p.CalibrationID = id
+	return p, nil
 }

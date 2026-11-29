@@ -536,6 +536,68 @@ func (q *Queries) ReviewItems(ctx context.Context, arg ReviewItemsParams) ([]Rev
 	return items, nil
 }
 
+const uncalibrated = `-- name: Uncalibrated :many
+SELECT ts.id AS test_subject_id, r.id AS recording_id, a.id AS video_asset_id, t.paradigm_key, t.paradigm_version, er.parameters, r.created_by
+FROM misko.test_subjects ts
+JOIN misko.effective_calibrations ec ON ec.test_subject_id = ts.id
+JOIN misko.test_recordings r ON r.id = ec.recording_id
+JOIN misko.video_assets a ON a.id = r.video_asset_id
+JOIN misko.tests t ON t.id = ts.test_id
+JOIN misko.experiments e ON e.id = ts.experiment_id
+JOIN misko.allocations al ON al.id = ts.allocation_id
+JOIN misko.environment_revisions er ON er.id = ts.environment_revision_id
+WHERE a.status = 'VERIFIED' AND t.status <> 'CANCELLED' AND e.status IN ('RUNNING', 'COMPLETED') AND al.excluded_at IS NULL
+  AND ec.source IS NULL AND (t.paradigm_key || '@' || t.paradigm_version::text) = ANY($1::text[])
+  AND NOT EXISTS (SELECT 1 FROM misko.calibration_proposals p WHERE p.test_subject_id = ts.id AND p.recording_id = r.id)
+ORDER BY r.created_at, ts.id
+LIMIT 500
+`
+
+type UncalibratedRow struct {
+	TestSubjectID   string
+	RecordingID     string
+	VideoAssetID    string
+	ParadigmKey     string
+	ParadigmVersion int32
+	Parameters      []byte
+	CreatedBy       string
+}
+
+// Uncalibrated lists the animals an automatic calibration can unblock: as in
+// ReadyTestSubjects, but the paradigm version is one a worker can calibrate
+// without a researcher (automatic, "KEY@version") and nothing is calibrated
+// for the animal on the test's current video, neither its own calibration nor
+// its arena's default. An animal whose video was already tried is not
+// returned, whatever the outcome: what a worker could not calibrate waits
+// for a researcher.
+func (q *Queries) Uncalibrated(ctx context.Context, automatic []string) ([]UncalibratedRow, error) {
+	rows, err := q.db.Query(ctx, uncalibrated, automatic)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UncalibratedRow
+	for rows.Next() {
+		var i UncalibratedRow
+		if err := rows.Scan(
+			&i.TestSubjectID,
+			&i.RecordingID,
+			&i.VideoAssetID,
+			&i.ParadigmKey,
+			&i.ParadigmVersion,
+			&i.Parameters,
+			&i.CreatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const unopened = `-- name: Unopened :many
 SELECT DISTINCT ON (j.test_subject_id) j.test_subject_id, j.job_id
 FROM misko.test_subject_jobs j

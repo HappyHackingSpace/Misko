@@ -11,6 +11,7 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
 	access "github.com/HappyHackingSpace/Misko/backend/internal/access/domain"
 	"github.com/HappyHackingSpace/Misko/backend/internal/calibration/domain"
 	"time"
@@ -23,6 +24,10 @@ var (
 	ErrNoVideo             = errors.New("the test has no video yet")
 	ErrVideoNotVerified    = errors.New("the test's current video has not been verified")
 	ErrInvalidScope        = errors.New("an override must use the arena of its animal and a video of its test")
+	// ErrAutomaticRefused wraps every reason an automatic calibration is not
+	// stored: the measured points are invalid, or the animal's video was
+	// replaced or calibrated meanwhile.
+	ErrAutomaticRefused = errors.New("automatic calibration refused")
 )
 
 // VideoVerified is the status of a verified video asset.
@@ -73,6 +78,8 @@ type Store interface {
 	TestSubject(ctx context.Context, testID, testSubjectID string) (TestSubjectRef, error)
 	// LockTestSubject serializes the overrides of one animal of a test.
 	LockTestSubject(ctx context.Context, testID, testSubjectID string) (TestSubjectRef, error)
+	// LockTestSubjectByID is LockTestSubject for a caller that knows only the animal.
+	LockTestSubjectByID(ctx context.Context, testSubjectID string) (TestSubjectRef, error)
 	// CurrentVideo returns the test's current video or ErrNoVideo.
 	CurrentVideo(ctx context.Context, testID string) (VideoRef, error)
 	Revision(ctx context.Context, environmentID string, number int) (RevisionRef, error)
@@ -152,6 +159,72 @@ func (s *Service) Calibrate(ctx context.Context, actor access.Actor, testID, tes
 		return domain.Calibration{}, err
 	}
 	return out, nil
+}
+
+// CalibrateAutomatically stores what a worker measured on a video as the
+// animal's calibration on it, VALID or REJECTED by its measured CHECK points
+// like a manual one. It is a port without an actor: createdBy is whoever
+// attached the video. It fills a gap and never competes with a researcher,
+// so it is refused once the video was replaced or anything applies to the
+// animal on it, its own calibration or the arena's default.
+func (s *Service) CalibrateAutomatically(ctx context.Context, testSubjectID, recordingID, createdBy string, in domain.Input) (domain.Calibration, error) {
+	now := s.now().UTC().Truncate(time.Microsecond)
+	var out domain.Calibration
+	err := s.store.Transaction(ctx, func(tx Store) error {
+		subject, err := tx.LockTestSubjectByID(ctx, testSubjectID)
+		if err != nil {
+			return refusal(err, ErrTestSubjectNotFound)
+		}
+		video, err := tx.CurrentVideo(ctx, subject.TestID)
+		if err != nil {
+			return refusal(err, ErrNoVideo)
+		}
+		if video.RecordingID != recordingID || video.Status != VideoVerified {
+			return fmt.Errorf("%w: the video was replaced", ErrAutomaticRefused)
+		}
+		rows, err := tx.Effective(ctx, subject.TestID)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.Subject.ID == subject.ID && row.Source != "" {
+				return fmt.Errorf("%w: the video is already calibrated", ErrAutomaticRefused)
+			}
+		}
+		req, err := s.catalog.Requirement(subject.ParadigmKey, subject.ParadigmVersion, subject.Parameters)
+		if err != nil {
+			return err
+		}
+		chain, err := tx.Overrides(ctx, subject.ID)
+		if err != nil {
+			return err
+		}
+		// The animal's chain spans its videos: a calibration of an earlier
+		// video is superseded.
+		if latest := domain.Latest(chain); latest != nil {
+			in.SupersedesID = latest.ID
+		}
+		c, err := domain.New(in, req, createdBy, now)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrAutomaticRefused, err)
+		}
+		c.Method = domain.Automatic
+		c.TestSubjectID, c.RecordingID, c.EnvironmentRevisionID = subject.ID, video.RecordingID, subject.EnvironmentRevisionID
+		out, err = tx.CreateCalibration(ctx, c)
+		return err
+	})
+	if err != nil {
+		return domain.Calibration{}, err
+	}
+	return out, nil
+}
+
+// refusal wraps the expected error as a refusal and passes any other on.
+func refusal(err, expected error) error {
+	if errors.Is(err, expected) {
+		return fmt.Errorf("%w: %w", ErrAutomaticRefused, err)
+	}
+	return err
 }
 
 // CalibrateEnvironment stores the default calibration of an environment

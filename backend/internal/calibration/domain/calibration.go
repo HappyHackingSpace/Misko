@@ -73,6 +73,15 @@ const (
 	Rejected Status = "REJECTED"
 )
 
+// Method tells who placed the points: a researcher, or a worker that measured
+// the apparatus on the video.
+type Method string
+
+const (
+	Manual    Method = "MANUAL"
+	Automatic Method = "AUTOMATIC"
+)
+
 // RejectedCheckError means CHECK points deviate more than the tolerance.
 const RejectedCheckError = "EXCESSIVE_CHECK_ERROR"
 
@@ -142,6 +151,7 @@ type Calibration struct {
 	AlgorithmVersion string
 	Status           Status
 	RejectionReason  string
+	Method           Method
 	CreatedBy        string
 	CreatedAt        time.Time
 }
@@ -212,7 +222,7 @@ func New(in Input, req Requirement, createdBy string, now time.Time) (Calibratio
 		SupersedesID: in.SupersedesID, CameraID: camera, FrameWidth: in.FrameWidth, FrameHeight: in.FrameHeight, Crop: in.Crop,
 		ReferenceFrameUs: in.ReferenceFrameUs, Plane: in.Plane, Fit: append([]Correspondence{}, in.Fit...), Check: append([]Correspondence{}, in.Check...),
 		Transform: h, Zones: zones, FitRMSErrorCm: fitRMS, CheckRMSErrorCm: checkRMS, CheckMaxErrorCm: checkMax, ToleranceCm: req.ToleranceCm,
-		AlgorithmVersion: AlgorithmVersion, Status: Valid, CreatedBy: createdBy, CreatedAt: now,
+		AlgorithmVersion: AlgorithmVersion, Status: Valid, Method: Manual, CreatedBy: createdBy, CreatedAt: now,
 	}
 	// A small epsilon keeps an error exactly at the tolerance valid despite rounding.
 	if checkMax > req.ToleranceCm+1e-9 {
