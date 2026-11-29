@@ -2551,8 +2551,11 @@ paths:
   /api/worker/proposals/claim:
     post:
       operationId: claimCalibrationProposal
-      summary: Lease the oldest calibration proposal for a supported paradigm version, with its frame (worker token)
-      description: Answers 204 when none is queued. A lease lasts 2 minutes; an expired one is claimed again, at most 3 attempts.
+      summary: Lease the oldest calibration proposal for a supported paradigm version, with its frame or video (worker token)
+      description: >-
+        Answers 204 when none is queued. A proposal carries either the reference frame the panel uploaded or a signed
+        read of a stored video, for an automatic calibration. A lease lasts 2 minutes for a frame and 15 minutes for
+        a video; an expired one is claimed again, at most 3 attempts.
       security: [{worker: []}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false}}}}
       responses:
@@ -2576,7 +2579,14 @@ paths:
               required: [attempt, result]
               properties:
                 attempt: {type: integer, minimum: 1}
-                result: {type: object, description: 'The detection as JSON, at most 64 KiB; {"detected": false, "reason": ...} when nothing was found'}
+                result:
+                  type: object
+                  description: >-
+                    The detection as JSON, at most 64 KiB; {"detected": false, "reason": ...} when nothing was found.
+                    For a proposal on a video it is {"detected": true, "frameWidth", "frameHeight", "calibration":
+                    {"measurementPlane", "fitPoints", "checkPoints"}} with points in full-frame pixels and centimetres;
+                    the API stores it as the animal's AUTOMATIC calibration, VALID or REJECTED by its CHECK points, and
+                    fails the proposal when it cannot be stored.
       responses:
         '200': {description: Stored, content: {application/json: {schema: {$ref: '#/components/schemas/CalibrationProposal'}}}}
         '400': {$ref: '#/components/responses/Problem'}
@@ -3668,7 +3678,7 @@ components:
         seconds: {type: array, items: {type: number}, description: columns x rows values}
     CalibrationProposal:
       type: object
-      required: [id, paradigmKey, paradigmVersion, status, result, failureReason, createdAt, finishedAt]
+      required: [id, paradigmKey, paradigmVersion, status, result, failureReason, calibrationId, createdAt, finishedAt]
       properties:
         id: {type: string, format: uuid}
         paradigmKey: {type: string}
@@ -3676,11 +3686,13 @@ components:
         status: {type: string, enum: [QUEUED, RUNNING, SUCCEEDED, FAILED]}
         result: {type: [object, 'null'], description: The worker's detection once SUCCEEDED}
         failureReason: {type: [string, 'null']}
+        calibrationId: {type: [string, 'null'], format: uuid, description: The calibration stored from a proposal on a video}
         createdAt: {type: string, format: date-time}
         finishedAt: {type: [string, 'null'], format: date-time}
     ClaimedCalibrationProposal:
       type: object
-      required: [id, attempt, paradigmKey, paradigmVersion, parameters, frameType, frame]
+      description: Carries frameType and frame, or video.
+      required: [id, attempt, paradigmKey, paradigmVersion, parameters]
       properties:
         id: {type: string, format: uuid}
         attempt: {type: integer, minimum: 1}
@@ -3689,6 +3701,11 @@ components:
         parameters: {type: object, additionalProperties: {type: number}}
         frameType: {type: string, enum: [image/jpeg, image/png]}
         frame: {type: string, format: byte}
+        video:
+          type: object
+          required: [url]
+          properties:
+            url: {type: string, description: Signed read of the stored video; a path on the API with local storage}
     TrialInput:
       type: object
       additionalProperties: false
@@ -3888,7 +3905,7 @@ components:
         centimeters: {$ref: '#/components/schemas/ZoneShape'}
     Calibration:
       type: object
-      required: [id, scope, testSubjectId, recordingId, trialId, videoAssetId, environmentRevisionId, supersedesId, cameraId, frameWidth, frameHeight, crop, referenceFrameUs, measurementPlane, fitPoints, checkPoints, transform, zones, fitRmsErrorCm, checkRmsErrorCm, checkMaxErrorCm, toleranceCm, algorithmVersion, status, rejectionReason, createdBy, createdAt]
+      required: [id, scope, testSubjectId, recordingId, trialId, videoAssetId, environmentRevisionId, supersedesId, cameraId, frameWidth, frameHeight, crop, referenceFrameUs, measurementPlane, fitPoints, checkPoints, transform, zones, fitRmsErrorCm, checkRmsErrorCm, checkMaxErrorCm, toleranceCm, algorithmVersion, status, method, rejectionReason, createdBy, createdAt]
       description: Immutable; an analysis job copies the calibration it uses
       properties:
         id: {type: string, format: uuid}
@@ -3915,6 +3932,7 @@ components:
         toleranceCm: {type: number, description: The paradigm's max_calibration_error_cm}
         algorithmVersion: {type: string}
         status: {type: string, enum: [VALID, REJECTED]}
+        method: {type: string, enum: [MANUAL, AUTOMATIC], description: AUTOMATIC when a worker measured the apparatus on the video; createdBy is then whoever attached the video}
         rejectionReason: {type: [string, 'null'], enum: [EXCESSIVE_CHECK_ERROR, null]}
         createdBy: {type: string, format: uuid}
         createdAt: {type: string, format: date-time}

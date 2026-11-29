@@ -180,6 +180,22 @@ of the floor corners read by hand, about 1 to 1.5 cm; bedding as bright as the
 walls is found by its texture. It does not model lens distortion, so mid-edge
 check points stay the researcher's to measure.
 
+### Automatic calibration
+
+A proposal that carries a `video` instead of a frame is an automatic
+calibration: the API queued it for an animal whose video has nothing
+calibrated, and stores the answer as that animal's calibration without a
+researcher. Only the MWM tank is calibrated this way, since nothing in its
+calibration is drawn by hand. The worker downloads the video, takes the median
+of 9 frames and answers with FIT points on the fitted ellipse at east, north,
+west and south and CHECK points measured on the wall between them (every 30
+degrees, the mean of the boundary pixels within 3 degrees). The CHECK points
+are read from the image, not from the fit, so the API rejects a fit the wall
+does not follow within the paradigm's tolerance. With fewer than 8 measured
+wall points (a wall hidden or out of frame) the answer is `NO_TANK_DETECTED`.
+It has only been run on synthetic videos; the tank's axes are taken as the
+image axes, and a single circle cannot recover a strongly tilted camera.
+
 ### Tracking jitter report
 
 `misko_worker/jitter.py` measures what the tracker counts as movement while the

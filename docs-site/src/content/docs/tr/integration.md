@@ -116,6 +116,28 @@ Kiralama 2 dakika sürer; dolan kiralama yeniden alınır, toplamda en fazla 3 k
 yalnızca bir öneridir: araştırmacı her noktayı onaylar ve kalibrasyon
 yollarıyla kaydeder. Öneriler bir gün sonra silinir.
 
+## Otomatik kalibrasyon
+
+Paradigmanın kalibrasyonunda elle çizilen bölge yoksa video için araştırmacı
+gerekmez: bugün bu, yalnızca tankıyla tanımlanan Morris su labirentidir. Bir
+testteki hayvanın doğrulanmış bir videosu varsa ve hiçbir kalibrasyon
+uygulanmıyorsa (o videoda kendi kalibrasyonu da, arenasının varsayılanı da
+yoksa) zamanlayıcı, saklanan video için hayvan ve video başına bir kez öneri
+sıraya koyar. İşçi bunu diğer öneriler gibi kiralar, kare yerine videonun
+imzalı okuma adresini alır (kiralama 15 dakika), karelerin medyanıyla hayvanı
+siler ve tankı ölçer: FIT noktaları oturtulan elipsin doğu, kuzey, batı ve
+güney noktalarıdır; CHECK noktaları ise bunların arasında, duvarın görüntüde
+göründüğü yerlerdir. API yanıtı o hayvanın o videodaki kalibrasyonu olarak
+`method: AUTOMATIC` ile kaydeder. CHECK noktaları oturtmadan türetilmez,
+ölçülür; bu yüzden oturtmanın paradigmanın toleransından fazla kaçırdığı bir
+duvar `REJECTED` olarak kaydedilir ve hayvan, tank bulunamadığında olduğu
+gibi, elle kalibrasyonu bekler. Geçerli olan bir sonraki turda analiz edilir.
+Elle yapılan kalibrasyon her zaman önceliklidir: o videoda hayvana herhangi
+bir kalibrasyon uygulanıyorsa otomatik olan reddedilir.
+
+Tankın eksenleri görüntünün eksenleri sayılır (doğu sağda, kuzey üstte); bu
+yüzden ortamın platform konumu görüntüde göründüğü gibi girilmelidir.
+
 ## Depolama
 
 Videolar ve çıktılar veritabanında değil, nesne depolamada durur: API'nin

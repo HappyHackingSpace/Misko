@@ -116,6 +116,29 @@ minutes; an expired one is claimed again, at most 3 claims in total. A proposal 
 a suggestion: the researcher confirms every point and saves through the
 calibration routes. Proposals are deleted after a day.
 
+## Automatic calibration
+
+A video needs no researcher when its paradigm's calibration has no zone drawn
+by hand: today the Morris water maze, whose tank alone defines it. When an
+animal of a test has a verified video and nothing calibrated (no calibration
+of its own on that video and no default of its arena), the scheduler queues a
+proposal on the stored video, once per animal and video. The worker claims it
+like any proposal, gets a signed read of the video instead of a frame (lease
+15 minutes), removes the animal with a median over frames, and measures the
+tank: FIT points on the fitted ellipse at east, north, west and south, and
+CHECK points on the wall where the image shows it, between them. The API
+stores the answer as that animal's calibration on that video with
+`method: AUTOMATIC`. The CHECK points are measured, not derived from the fit,
+so a wall the fit misses by more than the paradigm's tolerance is stored as
+`REJECTED` and the animal waits for a manual calibration, as it does when no
+tank is found. A valid one is analysed on the next tick. A calibration made by
+hand always wins: the automatic one is refused once anything applies to the
+animal on that video.
+
+The tank's axes are taken as the image axes (east at the right, north at the
+top), so the platform position of the environment must be entered as seen in
+the image.
+
 ## Storage
 
 Videos and outputs live in object storage, never in the database: a local
