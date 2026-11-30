@@ -81,11 +81,8 @@ func (h handler) claimProposal(w http.ResponseWriter, r *http.Request, worker do
 	}
 	out := claimedProposalJSON{ID: p.ID, Attempt: p.Attempt, ParadigmKey: p.ParadigmKey, ParadigmVersion: p.ParadigmVersion,
 		Parameters: p.Parameters, FrameType: p.FrameType, Frame: p.Frame}
-	if err == nil && p.OnVideo() {
-		var url string
-		if url, err = h.service.ProposalVideoURL(r.Context(), p); err == nil {
-			out.Video = &claimedVideoJSON{URL: url}
-		}
+	if p.VideoURL != "" {
+		out.Video = &claimedVideoJSON{URL: p.VideoURL}
 	}
 	h.respond(w, r, http.StatusOK, out, err)
 }

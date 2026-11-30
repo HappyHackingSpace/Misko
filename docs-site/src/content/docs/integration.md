@@ -137,7 +137,9 @@ animal on that video.
 
 The tank's axes are taken as the image axes (east at the right, north at the
 top), so the platform position of the environment must be entered as seen in
-the image.
+the image. The camera must look straight down: a tank whose image is not a
+circle within 1 % is not calibrated automatically (`TANK_NOT_OVERHEAD`),
+because a tilted camera moves the tank's centre in a way the wall cannot show.
 
 ## Storage
 

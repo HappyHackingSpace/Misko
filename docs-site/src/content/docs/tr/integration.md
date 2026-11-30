@@ -136,7 +136,10 @@ Elle yapılan kalibrasyon her zaman önceliklidir: o videoda hayvana herhangi
 bir kalibrasyon uygulanıyorsa otomatik olan reddedilir.
 
 Tankın eksenleri görüntünün eksenleri sayılır (doğu sağda, kuzey üstte); bu
-yüzden ortamın platform konumu görüntüde göründüğü gibi girilmelidir.
+yüzden ortamın platform konumu görüntüde göründüğü gibi girilmelidir. Kamera
+tam yukarıdan bakmalıdır: görüntüsü %1 içinde daire olmayan bir tank otomatik
+kalibre edilmez (`TANK_NOT_OVERHEAD`), çünkü eğik bir kamera tankın merkezini
+duvarın gösteremeyeceği biçimde kaydırır.
 
 ## Depolama
 

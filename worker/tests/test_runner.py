@@ -335,3 +335,21 @@ def arena_jpeg() -> bytes:
         for packet in stream.encode():
             container.mux(packet)
     return buffer.getvalue()
+
+
+# A read timeout while the body streams is not a URLError; as a storage fault
+# it leaves a proposal to its next attempt instead of answering "no tank".
+def test_a_download_cut_midway_is_a_storage_error(tmp_path, monkeypatch) -> None:
+    class Body:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, _size):
+            raise TimeoutError
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: Body())
+    with pytest.raises(storage.StorageError, match="SOURCE_DOWNLOAD_FAILED: TimeoutError"):
+        storage.download("http://storage.invalid/video", tmp_path / "source")

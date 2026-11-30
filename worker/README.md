@@ -193,8 +193,12 @@ degrees, the mean of the boundary pixels within 3 degrees). The CHECK points
 are read from the image, not from the fit, so the API rejects a fit the wall
 does not follow within the paradigm's tolerance. With fewer than 8 measured
 wall points (a wall hidden or out of frame) the answer is `NO_TANK_DETECTED`.
-It has only been run on synthetic videos; the tank's axes are taken as the
-image axes, and a single circle cannot recover a strongly tilted camera.
+The image of a circle cannot tell perspective from a squeeze, and under a
+tilted camera the tank's centre is not the ellipse's centre, so a tank whose
+image is not a circle within 1 % (minor over major axis below 0.99, a tilt of
+about 8 degrees) is answered with `TANK_NOT_OVERHEAD` and left to a researcher.
+It has only been run on synthetic videos, and the tank's axes are taken as the
+image axes.
 
 ### Tracking jitter report
 

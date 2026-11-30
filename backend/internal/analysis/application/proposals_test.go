@@ -21,7 +21,14 @@ type proposalStore struct {
 	purged   time.Time
 }
 
-func (s *proposalStore) Transaction(_ context.Context, fn func(Store) error) error { return fn(s) }
+func (s *proposalStore) Transaction(_ context.Context, fn func(Store) error) error {
+	proposal, queued := s.proposal, s.queued
+	err := fn(s)
+	if err != nil {
+		s.proposal, s.queued = proposal, queued
+	}
+	return err
+}
 
 func (s *proposalStore) CreateProposal(_ context.Context, p domain.Proposal) (domain.Proposal, error) {
 	p.ID = "p-1"
@@ -96,7 +103,7 @@ func TestAProposalIsClaimedAndAnswered(t *testing.T) {
 		t.Fatalf("request: %+v %v", p, err)
 	}
 	claimed, err := s.ClaimProposal(ctx, worker)
-	if err != nil || claimed.Attempt != 1 || claimed.WorkerID != worker.ID || string(claimed.Frame) != string(jpegFrame) {
+	if err != nil || claimed.Attempt != 1 || claimed.WorkerID != worker.ID || string(claimed.Frame) != string(jpegFrame) || claimed.VideoURL != "" {
 		t.Fatalf("claim: %+v %v", claimed, err)
 	}
 	if _, err := s.ClaimProposal(ctx, worker); !errors.Is(err, ErrNoJob) {
@@ -156,11 +163,8 @@ func TestAVideoProposalBecomesACalibration(t *testing.T) {
 			t.Fatalf("%s repeated request: %v %v", name, created, err)
 		}
 		claimed, err := s.ClaimProposal(ctx, worker)
-		if err != nil || !claimed.OnVideo() || !claimed.LeaseExpiresAt.Equal(now.Add(videoProposalLease)) {
+		if err != nil || !claimed.OnVideo() || claimed.VideoURL == "" || !claimed.LeaseExpiresAt.Equal(now.Add(videoProposalLease)) {
 			t.Fatalf("%s claim: %+v %v", name, claimed, err)
-		}
-		if url, err := s.ProposalVideoURL(ctx, claimed); err != nil || url == "" {
-			t.Fatalf("%s video url: %q %v", name, url, err)
 		}
 		done, err := s.CompleteProposal(ctx, worker, claimed.ID, 1, json.RawMessage(tc.answer))
 		if err != nil || done.Status != tc.status || done.CalibrationID != tc.calibration || len(calibrator.detected) != tc.stored {
@@ -177,7 +181,14 @@ func TestAVideoProposalBecomesACalibration(t *testing.T) {
 	if _, err := s.RequestVideoProposal(ctx, bad); !errors.Is(err, domain.ErrInvalidProposal) {
 		t.Fatalf("a request without a recording: %v", err)
 	}
-	if url, err := s.ProposalVideoURL(ctx, domain.Proposal{Frame: jpegFrame}); err != nil || url != "" {
-		t.Fatalf("a proposal on a frame has no video: %q %v", url, err)
+
+	// A video that cannot be signed for leaves the proposal queued, its attempts untouched.
+	store := &proposalStore{}
+	unsigned := New(Dependencies{Store: store, Catalog: newFixture().catalog}, settings, func() time.Time { return now })
+	if _, err := unsigned.RequestVideoProposal(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unsigned.ClaimProposal(ctx, worker); !errors.Is(err, ErrStorageNotConfigured) || store.proposal.Attempt != 0 || !store.queued {
+		t.Fatalf("an unsigned claim: %v %+v", err, store.proposal)
 	}
 }

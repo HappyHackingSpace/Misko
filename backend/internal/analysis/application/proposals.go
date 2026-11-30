@@ -85,9 +85,14 @@ func (s *Service) RequestVideoProposal(ctx context.Context, r VideoProposalReque
 	return s.store.CreateVideoProposal(ctx, p)
 }
 
-// ProposalVideoURL signs a read of the video a claimed proposal detects on,
-// or returns "" for a proposal on a reference frame.
-func (s *Service) ProposalVideoURL(ctx context.Context, p domain.Proposal) (string, error) {
+// ClaimedProposal is a proposal leased to a worker, with a signed read of the
+// video it detects on, empty for a proposal on a reference frame.
+type ClaimedProposal struct {
+	domain.Proposal
+	VideoURL string
+}
+
+func (s *Service) proposalVideoURL(ctx context.Context, p domain.Proposal) (string, error) {
 	if !p.OnVideo() {
 		return "", nil
 	}
@@ -113,13 +118,13 @@ func (s *Service) Proposal(ctx context.Context, actor access.Actor, id string) (
 }
 
 // ClaimProposal leases the oldest proposal for a paradigm version the worker supports.
-func (s *Service) ClaimProposal(ctx context.Context, w domain.Worker) (domain.Proposal, error) {
+func (s *Service) ClaimProposal(ctx context.Context, w domain.Worker) (ClaimedProposal, error) {
 	now := s.clock()
 	// Outside the claim's transaction, which rolls back when nothing is claimable.
 	if err := s.store.FailExpiredProposals(ctx, now); err != nil {
-		return domain.Proposal{}, err
+		return ClaimedProposal{}, err
 	}
-	var out domain.Proposal
+	var out ClaimedProposal
 	err := s.store.Transaction(ctx, func(tx Store) error {
 		p, err := tx.ClaimNextProposal(ctx, w.Capabilities, now)
 		if err != nil {
@@ -133,10 +138,18 @@ func (s *Service) ClaimProposal(ctx context.Context, w domain.Worker) (domain.Pr
 		if err != nil {
 			return err
 		}
-		out, err = tx.UpdateProposal(ctx, claimed)
+		if out.Proposal, err = tx.UpdateProposal(ctx, claimed); err != nil {
+			return err
+		}
+		// Inside the transaction: a video that cannot be signed for must not
+		// cost the proposal one of its attempts.
+		out.VideoURL, err = s.proposalVideoURL(ctx, out.Proposal)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return ClaimedProposal{}, err
+	}
+	return out, nil
 }
 
 // CompleteProposal stores the answer of the worker holding the attempt. The

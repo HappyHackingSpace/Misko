@@ -78,7 +78,9 @@ type Store interface {
 	TestSubject(ctx context.Context, testID, testSubjectID string) (TestSubjectRef, error)
 	// LockTestSubject serializes the overrides of one animal of a test.
 	LockTestSubject(ctx context.Context, testID, testSubjectID string) (TestSubjectRef, error)
-	// LockTestSubjectByID is LockTestSubject for a caller that knows only the animal.
+	// LockTestSubjectByID is LockTestSubject for a caller that knows only the
+	// animal. It also waits for a video upload to the test and a calibration
+	// of the arena.
 	LockTestSubjectByID(ctx context.Context, testSubjectID string) (TestSubjectRef, error)
 	// CurrentVideo returns the test's current video or ErrNoVideo.
 	CurrentVideo(ctx context.Context, testID string) (VideoRef, error)
@@ -166,7 +168,8 @@ func (s *Service) Calibrate(ctx context.Context, actor access.Actor, testID, tes
 // like a manual one. It is a port without an actor: createdBy is whoever
 // attached the video. It fills a gap and never competes with a researcher,
 // so it is refused once the video was replaced or anything applies to the
-// animal on it, its own calibration or the arena's default.
+// animal on it, its own calibration or the arena's default. Repeating a
+// measurement of the same video returns the calibration it already stored.
 func (s *Service) CalibrateAutomatically(ctx context.Context, testSubjectID, recordingID, createdBy string, in domain.Input) (domain.Calibration, error) {
 	now := s.now().UTC().Truncate(time.Microsecond)
 	var out domain.Calibration
@@ -182,6 +185,16 @@ func (s *Service) CalibrateAutomatically(ctx context.Context, testSubjectID, rec
 		if video.RecordingID != recordingID || video.Status != VideoVerified {
 			return fmt.Errorf("%w: the video was replaced", ErrAutomaticRefused)
 		}
+		chain, err := tx.Overrides(ctx, subject.ID)
+		if err != nil {
+			return err
+		}
+		latest := domain.Latest(chain)
+		// A caller whose own transaction failed after this one committed asks again.
+		if latest != nil && latest.Method == domain.Automatic && latest.RecordingID == recordingID {
+			out = *latest
+			return nil
+		}
 		rows, err := tx.Effective(ctx, subject.TestID)
 		if err != nil {
 			return err
@@ -195,13 +208,9 @@ func (s *Service) CalibrateAutomatically(ctx context.Context, testSubjectID, rec
 		if err != nil {
 			return err
 		}
-		chain, err := tx.Overrides(ctx, subject.ID)
-		if err != nil {
-			return err
-		}
 		// The animal's chain spans its videos: a calibration of an earlier
 		// video is superseded.
-		if latest := domain.Latest(chain); latest != nil {
+		if latest != nil {
 			in.SupersedesID = latest.ID
 		}
 		c, err := domain.New(in, req, createdBy, now)

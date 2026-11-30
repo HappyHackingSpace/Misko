@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import io
 import math
 from pathlib import Path
@@ -173,11 +174,21 @@ def test_a_video_gets_an_automatic_calibration_with_measured_check_points(tmp_pa
 
 def test_a_tank_with_a_hidden_wall_is_not_calibrated_automatically() -> None:
     rows, cols = np.mgrid[0:HEIGHT, 0:WIDTH]
+    image = np.where((cols + 0.5 - 160) ** 2 + (rows + 0.5 - 120) ** 2 <= 100**2, 70.0, 190.0)
+    tank = autocalibrate.detect_tank([image])
+    assert tank is not None and len(tank.wall) == 12 and autocalibrate.calibrate_tank(tank, 120) is not None
+    assert autocalibrate.calibrate_tank(dataclasses.replace(tank, wall=tank.wall[:5]), 120) is None
+
+
+# A tilted camera moves the tank's centre off the ellipse's centre, which the
+# wall cannot show, so only a tank seen from straight above is calibrated.
+def test_a_tank_seen_at_an_angle_is_not_calibrated_automatically() -> None:
+    rows, cols = np.mgrid[0:HEIGHT, 0:WIDTH]
     image = np.where((cols + 0.5 - 160) ** 2 / 100**2 + (rows + 0.5 - 120) ** 2 / 90**2 <= 1, 70.0, 190.0)
     tank = autocalibrate.detect_tank([image])
-    assert tank is not None and len(tank.wall) == 12
-    hidden = autocalibrate.TankDetection(tank.center, tank.extremes, tank.confidence, tank.roundness, tank.border_clearance, tank.compass, tank.wall[:5])
-    assert autocalibrate.calibrate_tank(hidden, 120) is None
+    assert tank is not None and len(tank.wall) == 12 and tank.axis_ratio == pytest.approx(0.9, abs=0.005)
+    assert autocalibrate.calibrate_tank(tank, 120) is None
+    assert autocalibrate._unfit(tank) == "TANK_NOT_OVERHEAD"
 
 
 def test_a_rectangular_arena_is_not_a_tank() -> None:

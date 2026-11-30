@@ -669,8 +669,9 @@ const lockTestSubjectRefByID = `-- name: LockTestSubjectRefByID :one
 SELECT s.id, s.test_id, s.environment_revision_id, s.paradigm_key, s.paradigm_version, e.parameters
 FROM misko.test_subjects s
 JOIN misko.environment_revisions e ON e.id = s.environment_revision_id
+JOIN misko.tests t ON t.id = s.test_id
 WHERE s.id = $1
-FOR NO KEY UPDATE OF s
+FOR NO KEY UPDATE OF s, e, t
 `
 
 type LockTestSubjectRefByIDRow struct {
@@ -683,6 +684,9 @@ type LockTestSubjectRefByIDRow struct {
 }
 
 // LockTestSubjectRef for an automatic calibration, which knows only the animal.
+// It must not land beside a video replacement or a new arena default, so it
+// also takes the lock of the upload (the test) and of the arena's
+// calibrations (the revision).
 func (q *Queries) LockTestSubjectRefByID(ctx context.Context, id string) (LockTestSubjectRefByIDRow, error) {
 	row := q.db.QueryRow(ctx, lockTestSubjectRefByID, id)
 	var i LockTestSubjectRefByIDRow

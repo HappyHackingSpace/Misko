@@ -77,7 +77,7 @@ func TestAVideoWithoutCalibrationIsCalibratedAutomatically(t *testing.T) {
 	for range subjects {
 		status, claimed := a.send("POST", "/api/worker/proposals/claim", worker, map[string]any{})
 		video, _ := claimed["video"].(map[string]any)
-		if status != 200 || video["url"] == "" || claimed["frame"] != nil || claimed["parameters"].(map[string]any)["tank_diameter_cm"] != 120.0 {
+		if url, _ := video["url"].(string); status != 200 || url == "" || claimed["frame"] != nil || claimed["parameters"].(map[string]any)["tank_diameter_cm"] != 120.0 {
 			t.Fatalf("claim: %d %v", status, claimed)
 		}
 		id := claimed["id"].(string)

@@ -341,6 +341,13 @@ func TestCalibrateAutomaticallyFillsOnlyAGap(t *testing.T) {
 		t.Fatalf("a calibration of an earlier video is superseded: %+v %v", c, err)
 	}
 
+	stored := earlier
+	stored.RecordingID, stored.Method = "rec", domain.Automatic
+	again := &fakeStore{chain: []domain.Calibration{stored}, source: domain.SourceOverride}
+	if c, err := New(again, fakeCatalog{}, clock).CalibrateAutomatically(ctx, "subject", "rec", "tech", input()); err != nil || c.ID != "c1" || slices.Contains(again.calls, "CreateCalibration") {
+		t.Fatalf("a repeated measurement returns the stored calibration: %+v %v %v", c, err, again.calls)
+	}
+
 	few := input()
 	few.Check = few.Check[:2]
 	for name, tc := range map[string]struct {
