@@ -192,6 +192,18 @@ func (c Candidate) AutomaticKey(req Requirement) string {
 	return "test-subject:" + c.TestSubjectID + ":recording:" + c.RecordingID + ":calibration:" + calibration
 }
 
+// Uncalibrated is an animal whose video waits for a calibration a worker can
+// measure without a researcher. CreatedBy is whoever attached the video.
+type Uncalibrated struct {
+	TestSubjectID, RecordingID, VideoAssetID string
+	ParadigmKey                              string
+	ParadigmVersion                          int
+	Parameters                               map[string]float64
+	CreatedBy                                string
+	// Invalid is set when the arena's stored parameters cannot be read.
+	Invalid error
+}
+
 // JobRequest is what the experiment side asks the analysis service for.
 type JobRequest struct {
 	TestSubjectID   string

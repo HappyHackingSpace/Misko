@@ -69,6 +69,26 @@ func TestUserOperationsRequireTheirPermission(t *testing.T) {
 	}
 }
 
+// Animals whose video waits for a calibration a worker can measure get one
+// automatic calibration queued; a failing or unreadable one is skipped
+// without losing the others.
+func TestTickQueuesAutomaticCalibrations(t *testing.T) {
+	waiting := func(id string) domain.Uncalibrated {
+		return domain.Uncalibrated{TestSubjectID: id, RecordingID: "rec", VideoAssetID: "a1", ParadigmKey: "MWM", ParadigmVersion: 1, CreatedBy: "tech"}
+	}
+	unreadable := waiting("unreadable")
+	unreadable.Invalid = errors.New("arena parameters are not numbers")
+	store := &fakeStore{uncalibrated: []domain.Uncalibrated{waiting("new"), waiting("queued before"), waiting("broken"), unreadable, waiting("also new")}}
+	analysis := &fakeAnalysis{fail: map[string]error{"broken": errors.New("store down")}}
+	report, err := New(store, analysis, fakeCatalog{}, func() time.Time { return now }).Tick(ctx)
+	if err != nil || report.Calibrations != 2 || len(report.Skipped) != 2 || report.Submitted != 0 {
+		t.Fatalf("tick: %+v %v", report, err)
+	}
+	if !slices.Equal(store.askedAutomatic, []string{"MWM@1"}) || len(analysis.requested) != 4 {
+		t.Fatalf("asked %v, requested %+v", store.askedAutomatic, analysis.requested)
+	}
+}
+
 // ready is an eligible animal with a verified current video.
 func ready(id, key, calibration string, zones ...string) domain.Candidate {
 	return domain.Candidate{ExperimentID: "e", TestID: "t-" + id, TestSubjectID: id, RecordingID: "rec", SourceAssetID: "a1", ParadigmKey: key, ParadigmVersion: 1,
@@ -300,10 +320,21 @@ func (fakeCatalog) Requirement(key string, version int) (domain.Requirement, err
 
 func (fakeCatalog) Calibrated() []string { return []string{"MWM@1", "ZONED@1"} }
 
+func (fakeCatalog) Automatic() []string { return []string{"MWM@1"} }
+
 type fakeAnalysis struct {
+	requested []domain.Uncalibrated
 	submitted []domain.JobRequest
 	fail      map[string]error
 	jobs      map[string]domain.Job
+}
+
+func (f *fakeAnalysis) RequestCalibration(_ context.Context, u domain.Uncalibrated) (bool, error) {
+	f.requested = append(f.requested, u)
+	if err := f.fail[u.TestSubjectID]; err != nil {
+		return false, err
+	}
+	return u.TestSubjectID != "queued before", nil
 }
 
 func (f *fakeAnalysis) Submit(_ context.Context, req domain.JobRequest) (domain.Job, error) {
@@ -338,7 +369,9 @@ type fakeStore struct {
 	Store
 	candidates      []domain.Candidate
 	candidate       domain.Candidate
+	uncalibrated    []domain.Uncalibrated
 	askedCalibrated []string
+	askedAutomatic  []string
 	existing        map[string]bool
 	links           []domain.Link
 	existingLinks   []domain.Link
@@ -363,6 +396,11 @@ func (f *fakeStore) Transaction(_ context.Context, fn func(Store) error) error {
 func (f *fakeStore) ReadyTestSubjects(_ context.Context, calibrated []string) ([]domain.Candidate, error) {
 	f.askedCalibrated = calibrated
 	return f.candidates, nil
+}
+
+func (f *fakeStore) Uncalibrated(_ context.Context, automatic []string) ([]domain.Uncalibrated, error) {
+	f.askedAutomatic = automatic
+	return f.uncalibrated, nil
 }
 
 func (f *fakeStore) Candidate(context.Context, string) (domain.Candidate, error) {

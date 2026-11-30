@@ -33,6 +33,9 @@ type Analysis interface {
 	Jobs(ctx context.Context, ids []string) ([]domain.Job, error)
 	// Metrics returns the published metrics of the jobs by id.
 	Metrics(ctx context.Context, ids []string) (map[string][]domain.Metric, error)
+	// RequestCalibration queues the automatic calibration of an animal's
+	// video once and reports whether it was new.
+	RequestCalibration(ctx context.Context, u domain.Uncalibrated) (bool, error)
 }
 
 // Catalog tells what a paradigm version requires before analysis.
@@ -40,6 +43,9 @@ type Catalog interface {
 	Requirement(key string, version int) (domain.Requirement, error)
 	// Calibrated lists the paradigm versions ("KEY@version") that need a calibration.
 	Calibrated() []string
+	// Automatic lists the paradigm versions ("KEY@version") whose calibration
+	// a worker can measure on the video without a researcher.
+	Automatic() []string
 }
 
 type Store interface {
@@ -49,6 +55,10 @@ type Store interface {
 	// automatic job for the current video and calibration. Every returned
 	// candidate is eligible.
 	ReadyTestSubjects(ctx context.Context, calibrated []string) ([]domain.Candidate, error)
+	// Uncalibrated lists eligible animals of the automatic paradigm versions
+	// with nothing calibrated on their current video and no automatic
+	// calibration tried on it.
+	Uncalibrated(ctx context.Context, automatic []string) ([]domain.Uncalibrated, error)
 	// Candidate returns ErrTestSubjectNotFound for an unknown test subject.
 	Candidate(ctx context.Context, testSubjectID string) (domain.Candidate, error)
 	// LockTestSubject serializes job submission for one animal until the
@@ -93,17 +103,34 @@ func (s *Service) clock() time.Time { return s.now().UTC().Truncate(time.Microse
 // never blocks the others.
 type TickReport struct {
 	Submitted, Opened int
-	Skipped           []error
+	// Calibrations counts the automatic calibrations queued.
+	Calibrations int
+	Skipped      []error
 }
 
 // unopenedLimit bounds the results one tick opens.
 const unopenedLimit = 500
 
-// Tick submits one automatic job per ready animal and opens the result of
-// every animal whose first job succeeded without the analysis service telling
-// this module. Concurrent ticks submit each automatic job once.
+// Tick queues the automatic calibration of every animal waiting for one a
+// worker can measure, submits one automatic job per ready animal and opens the
+// result of every animal whose first job succeeded without the analysis
+// service telling this module. Concurrent ticks queue and submit each once.
 func (s *Service) Tick(ctx context.Context) (TickReport, error) {
 	var report TickReport
+	uncalibrated, err := s.store.Uncalibrated(ctx, s.catalog.Automatic())
+	if err != nil {
+		return TickReport{}, err
+	}
+	for _, u := range uncalibrated {
+		created, err := s.requestCalibration(ctx, u)
+		if err != nil {
+			report.Skipped = append(report.Skipped, fmt.Errorf("automatic calibration of test subject %s: %w", u.TestSubjectID, err))
+			continue
+		}
+		if created {
+			report.Calibrations++
+		}
+	}
 	candidates, err := s.store.ReadyTestSubjects(ctx, s.catalog.Calibrated())
 	if err != nil {
 		return TickReport{}, err
@@ -130,6 +157,13 @@ func (s *Service) Tick(ctx context.Context) (TickReport, error) {
 		report.Opened++
 	}
 	return report, nil
+}
+
+func (s *Service) requestCalibration(ctx context.Context, u domain.Uncalibrated) (bool, error) {
+	if u.Invalid != nil {
+		return false, u.Invalid
+	}
+	return s.analysis.RequestCalibration(ctx, u)
 }
 
 func (s *Service) submitAutomatic(ctx context.Context, c domain.Candidate) (bool, error) {

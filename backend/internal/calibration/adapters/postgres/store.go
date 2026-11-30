@@ -77,6 +77,17 @@ func (s *Store) LockTestSubject(ctx context.Context, testID, testSubjectID strin
 	return toSubjectRef(sqlcgen.GetTestSubjectRefRow(row))
 }
 
+func (s *Store) LockTestSubjectByID(ctx context.Context, testSubjectID string) (application.TestSubjectRef, error) {
+	if !pgtx.ValidUUID(testSubjectID) {
+		return application.TestSubjectRef{}, application.ErrTestSubjectNotFound
+	}
+	row, err := s.queries.LockTestSubjectRefByID(ctx, testSubjectID)
+	if err != nil {
+		return application.TestSubjectRef{}, translate(err, application.ErrTestSubjectNotFound, "lock test subject")
+	}
+	return toSubjectRef(sqlcgen.GetTestSubjectRefRow(row))
+}
+
 func (s *Store) CurrentVideo(ctx context.Context, testID string) (application.VideoRef, error) {
 	if !pgtx.ValidUUID(testID) {
 		return application.VideoRef{}, application.ErrNoVideo
@@ -272,7 +283,8 @@ func (s *Store) CreateCalibration(ctx context.Context, c domain.Calibration) (do
 		CropX: int32(c.Crop.X), CropY: int32(c.Crop.Y), CropWidth: int32(c.Crop.Width), CropHeight: int32(c.Crop.Height),
 		ReferenceFrameUs: referenceFrame(c), MeasurementPlane: string(c.Plane), FitPoints: fit, CheckPoints: check, Transform: c.Transform[:],
 		FitRmsErrorCm: c.FitRMSErrorCm, CheckRmsErrorCm: c.CheckRMSErrorCm, CheckMaxErrorCm: c.CheckMaxErrorCm, ToleranceCm: c.ToleranceCm,
-		AlgorithmVersion: c.AlgorithmVersion, Status: string(c.Status), RejectionReason: optional(c.RejectionReason), CreatedBy: c.CreatedBy,
+		AlgorithmVersion: c.AlgorithmVersion, Status: string(c.Status), RejectionReason: optional(c.RejectionReason), Method: string(c.Method),
+		CreatedBy: c.CreatedBy,
 	})
 	if err != nil {
 		return domain.Calibration{}, translate(err, nil, "create calibration")
@@ -449,7 +461,7 @@ func toCalibration(r sqlcgen.MiskoCalibration) (domain.Calibration, error) {
 		ReferenceFrameUs: int64Value(r.ReferenceFrameUs), Plane: domain.Plane(r.MeasurementPlane), Fit: fit, Check: check,
 		FitRMSErrorCm: r.FitRmsErrorCm, CheckRMSErrorCm: r.CheckRmsErrorCm, CheckMaxErrorCm: r.CheckMaxErrorCm, ToleranceCm: r.ToleranceCm,
 		AlgorithmVersion: r.AlgorithmVersion, Status: domain.Status(r.Status), RejectionReason: value(r.RejectionReason),
-		CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.UTC(),
+		Method: domain.Method(r.Method), CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.UTC(),
 	}
 	copy(c.Transform[:], r.Transform)
 	return c, nil

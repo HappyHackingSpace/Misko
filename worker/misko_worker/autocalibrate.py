@@ -22,6 +22,11 @@ moments, scored by how closely the boundary follows that ellipse (a rectangle
 scores low). The proposal pairs the ellipse's right, top, left and bottom
 points with the wall at east, north, west and south of the tank-centred frame.
 
+An automatic calibration (calibrate_from_video) has no researcher behind it,
+so it carries CHECK points the fit did not produce: the tank wall as measured
+on the image, between the compass points the fit uses. Their error against
+the fit is what the API accepts or rejects the calibration on.
+
 Detection uses only the dependencies the worker already has (numpy, scipy, av);
 there is no OpenCV here.
 """
@@ -54,6 +59,18 @@ MIN_AREA_FRACTION = 0.05
 MIN_CONFIDENCE = 0.6
 # The panel sends frames of at most 1920 px; this leaves room for a 4K frame.
 MAX_FRAME_PIXELS = 3840 * 2160
+# Wall directions measured for an automatic calibration: every 30 degrees,
+# between the compass points of the fit.
+_WALL_ANGLES = tuple(math.radians(15 + 30 * k) for k in range(12))
+# Boundary pixels within this angle of a direction are averaged into its wall point.
+_WALL_HALF_WIDTH = math.radians(3)
+# With fewer measured wall points the wall is mostly hidden or out of frame.
+_MIN_WALL_POINTS = 8
+# The image of a circle alone cannot tell perspective from an affine squeeze:
+# under a tilted camera the ellipse's centre is not the tank's centre, and
+# wall points cannot show it. A near-circular image bounds the tilt to about
+# 8 degrees, which keeps that shift to a few percent of the radius.
+_MIN_AXIS_RATIO = 0.99
 # Hull vertices kept before the exhaustive corner search.
 _MAX_HULL_VERTICES = 12
 # Hull points this close to the frame edge count as cut off by the camera.
@@ -110,6 +127,12 @@ class TankDetection:
     roundness falls with the boundary's mean deviation from the fitted ellipse
     (a rectangle scores low), border_clearance is the share of boundary pixels
     away from the frame edge. confidence is their product.
+
+    compass holds the ellipse's points at east, north, west and south of the
+    tank when the image axes are the tank's axes, and wall the boundary as
+    measured on the image: (angle, pixel) for each of _WALL_ANGLES that has
+    boundary pixels, the angle counted from east towards north. axis_ratio is
+    the ellipse's minor axis over its major axis, 1 for a camera straight above.
     """
 
     center: Point
@@ -117,6 +140,9 @@ class TankDetection:
     confidence: float
     roundness: float
     border_clearance: float
+    compass: tuple[Point, Point, Point, Point]
+    wall: tuple[tuple[float, Point], ...]
+    axis_ratio: float
 
 
 def detect_tank(images: Sequence[np.ndarray]) -> TankDetection | None:
@@ -157,6 +183,59 @@ def propose_tank(detection: TankDetection, diameter_cm: float) -> dict:
         "derivedCheckPoints": [_point(_project(cm_to_px, x, y), (x, y)) for x, y in checks],
         "warning": "derivedCheckPoints share the proposed wall points and cannot validate them; confirm or re-measure every point before saving",
     }
+
+
+def calibrate_tank(detection: TankDetection, diameter_cm: float) -> dict | None:
+    """The points of an automatic calibration of a tank of the given diameter,
+    in the MWM frame of propose_tank, or None when the detection is unfit for
+    one (see _unfit). fitPoints are the ellipse at the compass points; checkPoints are
+    the wall where the image shows it, so their error against the fit tells
+    how far the real wall is from the fitted ellipse."""
+    if not math.isfinite(diameter_cm) or diameter_cm <= 0:
+        raise ValueError("diameter_cm must be positive")
+    if _unfit(detection):
+        return None
+    r = diameter_cm / 2
+    world = ((r, 0.0), (0.0, r), (-r, 0.0), (0.0, -r))
+    return {
+        "measurementPlane": "WATER_SURFACE",
+        "fitPoints": [_point(px, w) for px, w in zip(detection.compass, world)],
+        "checkPoints": [_point(px, (r * math.cos(angle), r * math.sin(angle))) for angle, px in detection.wall],
+    }
+
+
+def _unfit(detection: TankDetection) -> str | None:
+    """Why a detected tank cannot be calibrated without a researcher, if so."""
+    if len(detection.wall) < _MIN_WALL_POINTS:
+        return "NO_TANK_DETECTED"
+    if detection.axis_ratio < _MIN_AXIS_RATIO:
+        return "TANK_NOT_OVERHEAD"
+    return None
+
+
+def calibrate_from_video(proposal: dict, video: Path, samples: int = 9) -> dict:
+    """The answer to an automatic calibration the API queued for a stored
+    video: a complete calibration (FIT and measured CHECK points, full-frame
+    pixels) for the API to validate and store, or {"detected": false,
+    "reason": ...}. Only apparatus whose calibration needs nothing drawn by
+    hand can be calibrated this way."""
+    if proposal.get("paradigmKey") != "MWM":
+        return {"detected": False, "reason": "UNSUPPORTED_APPARATUS"}
+    try:
+        info = probe(video)
+        if info.width * info.height > MAX_FRAME_PIXELS:
+            return {"detected": False, "reason": "FRAME_TOO_LARGE"}
+        images = sample_frames(video, samples)
+    except CorruptVideo as error:
+        return {"detected": False, "reason": str(error)}
+    diameter = (proposal.get("parameters") or {}).get("tank_diameter_cm")
+    tank = detect_tank(images) if diameter else None
+    if tank is None:
+        return {"detected": False, "reason": "NO_TANK_DETECTED"}
+    calibration = calibrate_tank(tank, diameter)
+    if calibration is None:
+        return {"detected": False, "reason": _unfit(tank)}
+    return {"detected": True, "frameWidth": info.width, "frameHeight": info.height, "confidence": tank.confidence, "calibration": calibration}
 
 
 def propose(detection: ArenaDetection, width_cm: float, height_cm: float) -> dict:
@@ -376,7 +455,27 @@ def _tank_in_mask(mask: np.ndarray) -> TankDetection | None:
 
     right, top = extreme(np.array([1.0, 0.0])), extreme(np.array([0.0, -1.0]))
     left, bottom = extreme(np.array([-1.0, 0.0])), extreme(np.array([0.0, 1.0]))
-    return TankDetection((cx, cy), (right, top, left, bottom), roundness * clearance, roundness, clearance)
+
+    # The symmetric root of the shape matrix maps the unit circle onto the
+    # ellipse without rotating it, so the tank's axes stay the image axes.
+    values, vectors = np.linalg.eigh(shape)
+    root = vectors @ np.diag(np.sqrt(values)) @ vectors.T
+    axis_ratio = math.sqrt(float(values[0] / values[1]))
+    unit = np.linalg.solve(root, d)
+    # Image y points down; angles are counted from east towards north.
+    angles = np.arctan2(-unit[1], unit[0])
+
+    def on_ellipse(angle: float) -> Point:
+        step = root @ np.array([math.cos(angle), -math.sin(angle)])
+        return cx + float(step[0]), cy + float(step[1])
+
+    wall = []
+    for angle in _WALL_ANGLES:
+        near = np.abs(np.angle(np.exp(1j * (angles - angle)))) < _WALL_HALF_WIDTH
+        if near.any():
+            wall.append((angle, (float(bx[near].mean()) + 0.5, float(by[near].mean()) + 0.5)))
+    compass = tuple(on_ellipse(math.radians(a)) for a in (0, 90, 180, 270))
+    return TankDetection((cx, cy), (right, top, left, bottom), roundness * clearance, roundness, clearance, compass, tuple(wall), axis_ratio)
 
 
 def _pruned(hull: Sequence[Point]) -> list[Point]:

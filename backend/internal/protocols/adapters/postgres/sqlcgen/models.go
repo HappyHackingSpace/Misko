@@ -187,6 +187,7 @@ type MiskoCalibration struct {
 	TrialID               pgtype.UUID
 	VideoAssetID          pgtype.UUID
 	ChainID               string
+	Method                string
 }
 
 type MiskoCalibrationProposal struct {
@@ -195,7 +196,7 @@ type MiskoCalibrationProposal struct {
 	ParadigmVersion int32
 	Parameters      []byte
 	Frame           []byte
-	FrameType       string
+	FrameType       *string
 	Status          string
 	Attempt         int32
 	WorkerID        pgtype.UUID
@@ -205,6 +206,10 @@ type MiskoCalibrationProposal struct {
 	CreatedBy       string
 	CreatedAt       time.Time
 	FinishedAt      pgtype.Timestamptz
+	VideoAssetID    pgtype.UUID
+	TestSubjectID   pgtype.UUID
+	RecordingID     pgtype.UUID
+	CalibrationID   pgtype.UUID
 }
 
 type MiskoCalibrationZone struct {

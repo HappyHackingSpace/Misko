@@ -4,6 +4,7 @@ package catalog
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	paradigms "github.com/HappyHackingSpace/Misko/backend/internal/paradigms/domain"
@@ -36,14 +37,30 @@ func (Catalog) Requirement(key string, version int) (domain.Requirement, error) 
 
 // Calibrated lists every published paradigm version that needs a calibration.
 func (Catalog) Calibrated() []string {
+	return versions(func(string, int) bool { return true })
+}
+
+// Automatic lists the calibrated paradigm versions with no zone drawn by
+// hand: the apparatus alone, which a worker can measure, makes their
+// calibration complete.
+func (Catalog) Automatic() []string {
+	return versions(func(key string, version int) bool {
+		p, err := paradigms.Version(key, version)
+		return err == nil && !slices.ContainsFunc(p.Zones, func(z paradigms.Zone) bool { return z.Calibrated && z.Required })
+	})
+}
+
+// versions lists the published paradigm versions ("KEY@version") that need a
+// calibration and satisfy keep.
+func versions(keep func(key string, version int) bool) []string {
 	var out []string
 	for _, key := range paradigms.Keys() {
-		versions, err := paradigms.Versions(key)
+		all, err := paradigms.Versions(key)
 		if err != nil {
 			continue
 		}
-		for _, v := range versions {
-			if needs, err := paradigms.CalibrationRequirement(key, v, nil); err == nil && needs.Required {
+		for _, v := range all {
+			if needs, err := paradigms.CalibrationRequirement(key, v, nil); err == nil && needs.Required && keep(key, v) {
 				out = append(out, key+"@"+strconv.Itoa(v))
 			}
 		}

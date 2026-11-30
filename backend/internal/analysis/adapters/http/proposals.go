@@ -26,25 +26,33 @@ type proposalJSON struct {
 	Status          domain.Status   `json:"status"`
 	Result          json.RawMessage `json:"result"`
 	FailureReason   *string         `json:"failureReason"`
-	CreatedAt       time.Time       `json:"createdAt"`
-	FinishedAt      *time.Time      `json:"finishedAt"`
+	// CalibrationID is the calibration stored from a proposal on a video.
+	CalibrationID *string    `json:"calibrationId"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	FinishedAt    *time.Time `json:"finishedAt"`
 }
 
 func toProposal(p domain.Proposal) proposalJSON {
 	return proposalJSON{ID: p.ID, ParadigmKey: p.ParadigmKey, ParadigmVersion: p.ParadigmVersion, Status: p.Status, Result: p.Result,
-		FailureReason: nullable(p.FailureReason), CreatedAt: p.CreatedAt, FinishedAt: p.FinishedAt}
+		FailureReason: nullable(p.FailureReason), CalibrationID: nullable(p.CalibrationID), CreatedAt: p.CreatedAt, FinishedAt: p.FinishedAt}
 }
 
-// claimedProposalJSON is what a worker needs to detect: the frame and the
-// apparatus parameters, and the attempt that fences its answer.
+// claimedProposalJSON is what a worker needs to detect: the reference frame
+// or a signed read of the stored video, the apparatus parameters, and the
+// attempt that fences its answer.
 type claimedProposalJSON struct {
 	ID              string             `json:"id"`
 	Attempt         int                `json:"attempt"`
 	ParadigmKey     string             `json:"paradigmKey"`
 	ParadigmVersion int                `json:"paradigmVersion"`
 	Parameters      map[string]float64 `json:"parameters"`
-	FrameType       string             `json:"frameType"`
-	Frame           []byte             `json:"frame"`
+	FrameType       string             `json:"frameType,omitempty"`
+	Frame           []byte             `json:"frame,omitempty"`
+	Video           *claimedVideoJSON  `json:"video,omitempty"`
+}
+
+type claimedVideoJSON struct {
+	URL string `json:"url"`
 }
 
 func (h handler) requestProposal(w http.ResponseWriter, r *http.Request, actor access.Actor) {
@@ -71,7 +79,12 @@ func (h handler) claimProposal(w http.ResponseWriter, r *http.Request, worker do
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	h.respond(w, r, http.StatusOK, claimedProposalJSON{p.ID, p.Attempt, p.ParadigmKey, p.ParadigmVersion, p.Parameters, p.FrameType, p.Frame}, err)
+	out := claimedProposalJSON{ID: p.ID, Attempt: p.Attempt, ParadigmKey: p.ParadigmKey, ParadigmVersion: p.ParadigmVersion,
+		Parameters: p.Parameters, FrameType: p.FrameType, Frame: p.Frame}
+	if p.VideoURL != "" {
+		out.Video = &claimedVideoJSON{URL: p.VideoURL}
+	}
+	h.respond(w, r, http.StatusOK, out, err)
 }
 
 func (h handler) completeProposal(w http.ResponseWriter, r *http.Request, worker domain.Worker) {

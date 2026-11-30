@@ -26,6 +26,10 @@ func TestRequirementsComeFromThePublishedParadigms(t *testing.T) {
 			t.Errorf("%s v1 not listed as calibrated", tc.key)
 		}
 	}
+	// Only the tank needs nothing drawn by hand.
+	if got := New().Automatic(); !slices.Equal(got, []string{"MWM@1"}) {
+		t.Errorf("automatic: %v", got)
+	}
 	if _, err := New().Requirement("MAZE", 1); err == nil {
 		t.Fatal("unknown paradigm accepted")
 	}

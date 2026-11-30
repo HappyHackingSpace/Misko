@@ -175,6 +175,8 @@ type Store interface {
 	// Published returns the stored results of the jobs by id.
 	Published(ctx context.Context, jobIDs []string) (map[string]Published, error)
 	CreateProposal(ctx context.Context, p domain.Proposal) (domain.Proposal, error)
+	// CreateVideoProposal reports false when the animal's video has one.
+	CreateVideoProposal(ctx context.Context, p domain.Proposal) (bool, error)
 	DeleteProposalsBefore(ctx context.Context, before time.Time) error
 	// Proposal and LockProposal return ErrProposalNotFound for an unknown id.
 	Proposal(ctx context.Context, id string) (domain.Proposal, error)
@@ -206,6 +208,8 @@ type Dependencies struct {
 	Catalog      Catalog
 	Tokens       Tokens
 	Listener     Listener
+	// Calibrator stores automatic calibrations; nil leaves their answers unused.
+	Calibrator AutoCalibrator
 }
 
 type Service struct {
@@ -216,13 +220,14 @@ type Service struct {
 	catalog      Catalog
 	tokens       Tokens
 	listener     Listener
+	calibrator   AutoCalibrator
 	settings     Settings
 	now          func() time.Time
 }
 
 func New(deps Dependencies, settings Settings, now func() time.Time) *Service {
 	return &Service{store: deps.Store, objects: deps.Objects, sources: deps.Sources, calibrations: deps.Calibrations, catalog: deps.Catalog,
-		tokens: deps.Tokens, listener: deps.Listener, settings: settings, now: now}
+		tokens: deps.Tokens, listener: deps.Listener, calibrator: deps.Calibrator, settings: settings, now: now}
 }
 
 func (s *Service) clock() time.Time { return s.now().UTC().Truncate(time.Microsecond) }

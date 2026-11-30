@@ -4,6 +4,7 @@ resumable uploads of outputs. URLs and upload session URIs are never logged."""
 from __future__ import annotations
 
 import base64
+import http.client
 import shutil
 import urllib.error
 import urllib.parse
@@ -36,6 +37,9 @@ def download(url: str, destination: Path, timeout: float = 60.0) -> None:
         raise StorageError(f"SOURCE_DOWNLOAD_FAILED: HTTP {error.code}") from None
     except urllib.error.URLError as error:
         raise StorageError(f"SOURCE_DOWNLOAD_FAILED: {type(error.reason).__name__}") from None
+    # A timeout or a cut connection while the body streams is not a URLError.
+    except (OSError, http.client.HTTPException) as error:
+        raise StorageError(f"SOURCE_DOWNLOAD_FAILED: {type(error).__name__}") from None
 
 
 def upload(signed: dict[str, Any], path: Path, timeout: float = 60.0) -> None:

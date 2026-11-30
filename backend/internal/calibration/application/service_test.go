@@ -239,6 +239,11 @@ func (f *fakeStore) LockTestSubject(context.Context, string, string) (TestSubjec
 	return f.subject()
 }
 
+func (f *fakeStore) LockTestSubjectByID(context.Context, string) (TestSubjectRef, error) {
+	f.record("LockTestSubjectByID")
+	return f.subject()
+}
+
 func (f *fakeStore) CurrentVideo(context.Context, string) (VideoRef, error) {
 	f.record("CurrentVideo")
 	if f.video == "NONE" {
@@ -309,6 +314,61 @@ func (f *fakeStore) CreateCalibration(_ context.Context, c domain.Calibration) (
 }
 
 func second[T any](_ T, err error) error { return err }
+
+// An automatic calibration fills a gap: it is stored for the animal on the
+// video it was measured on, marked AUTOMATIC and judged by its CHECK points,
+// and refused once the video was replaced or anything is calibrated.
+func TestCalibrateAutomaticallyFillsOnlyAGap(t *testing.T) {
+	store := &fakeStore{}
+	c, err := New(store, fakeCatalog{}, clock).CalibrateAutomatically(ctx, "subject", "rec", "tech", input())
+	if err != nil || c.Method != domain.Automatic || c.Status != domain.Valid || c.TestSubjectID != "subject" || c.RecordingID != "rec" ||
+		c.CreatedBy != "tech" || c.Scope() != domain.ScopeOverride {
+		t.Fatalf("calibration: %+v %v", c, err)
+	}
+
+	off := input()
+	off.Check[0].WorldX += 5
+	if c, err := New(&fakeStore{}, fakeCatalog{}, clock).CalibrateAutomatically(ctx, "subject", "rec", "tech", off); err != nil || c.Status != domain.Rejected {
+		t.Fatalf("a poor fit is kept as rejected: %+v %v", c, err)
+	}
+
+	earlier, err := domain.New(input(), domain.Requirement{Required: true, ToleranceCm: 2}, "tech", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier.ID, earlier.TestSubjectID, earlier.RecordingID = "c1", "subject", "old rec"
+	if c, err := New(&fakeStore{chain: []domain.Calibration{earlier}}, fakeCatalog{}, clock).CalibrateAutomatically(ctx, "subject", "rec", "tech", input()); err != nil || c.SupersedesID != "c1" {
+		t.Fatalf("a calibration of an earlier video is superseded: %+v %v", c, err)
+	}
+
+	stored := earlier
+	stored.RecordingID, stored.Method = "rec", domain.Automatic
+	again := &fakeStore{chain: []domain.Calibration{stored}, source: domain.SourceOverride}
+	if c, err := New(again, fakeCatalog{}, clock).CalibrateAutomatically(ctx, "subject", "rec", "tech", input()); err != nil || c.ID != "c1" || slices.Contains(again.calls, "CreateCalibration") {
+		t.Fatalf("a repeated measurement returns the stored calibration: %+v %v %v", c, err, again.calls)
+	}
+
+	few := input()
+	few.Check = few.Check[:2]
+	for name, tc := range map[string]struct {
+		store     *fakeStore
+		recording string
+		in        domain.Input
+	}{
+		"replaced video":     {&fakeStore{}, "old rec", input()},
+		"unverified video":   {&fakeStore{video: "PENDING"}, "rec", input()},
+		"no video":           {&fakeStore{video: "NONE"}, "rec", input()},
+		"unknown animal":     {&fakeStore{missing: true}, "rec", input()},
+		"calibrated by hand": {&fakeStore{source: domain.SourceOverride}, "rec", input()},
+		"arena default":      {&fakeStore{source: domain.SourceEnvironment, calibrationID: "c9"}, "rec", input()},
+		"invalid points":     {&fakeStore{}, "rec", few},
+	} {
+		_, err := New(tc.store, fakeCatalog{}, clock).CalibrateAutomatically(ctx, "subject", tc.recording, "tech", tc.in)
+		if !errors.Is(err, ErrAutomaticRefused) || slices.Contains(tc.store.calls, "CreateCalibration") {
+			t.Errorf("%s: err=%v calls=%v", name, err, tc.store.calls)
+		}
+	}
+}
 
 func TestCalibrateEnvironmentStoresTheDefaultOfARevision(t *testing.T) {
 	admin := access.Actor{UserID: "lab", Role: access.LabManager}

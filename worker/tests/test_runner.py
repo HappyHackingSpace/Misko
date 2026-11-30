@@ -19,7 +19,7 @@ import pytest
 from misko_worker import ALGORITHM_VERSION, storage
 from misko_worker.api import WorkerApi
 from misko_worker.runner import run_once
-from tests import synthetic
+from tests import scenes, synthetic
 
 TOKEN = "mw_secret-token-value"
 
@@ -301,6 +301,26 @@ def test_without_jobs_a_calibration_proposal_is_answered(tmp_path: Path) -> None
     assert broken["result"] == {"detected": False, "reason": "UNREADABLE_FRAME"}
 
 
+def test_a_proposal_with_a_video_is_calibrated_from_the_stored_video(tmp_path: Path) -> None:
+    scene, _ = scenes.mwm()
+    source = tmp_path / "mwm.mp4"
+    synthetic.render(source, synthetic.regular(2.0), scenes.swim, scene=scene)
+    cloud = FakeCloud(source.read_bytes(), [])
+    video = {"id": "p-1", "attempt": 1, "paradigmKey": "MWM", "paradigmVersion": 1, "parameters": {"tank_diameter_cm": 100},
+             "video": {"url": "/gcs/source?generation=42"}}
+    cloud.proposals = [video]
+    api = WorkerApi(f"http://127.0.0.1:{cloud.port}", TOKEN)
+    assert run_once(api, tmp_path) is True
+    ((proposal, answer),) = cloud.proposal_results
+    assert proposal == "p-1" and answer["result"]["detected"] and len(answer["result"]["calibration"]["checkPoints"]) >= 8
+    assert list(tmp_path.glob("tmp*")) == []
+
+    # A video that cannot be fetched is not answered; the lease returns it.
+    cloud.proposals, cloud.source_status = [video], 503
+    assert run_once(api, tmp_path) is True
+    assert len(cloud.proposal_results) == 1
+
+
 def arena_jpeg() -> bytes:
     """The tilted bright arena of the autocalibrate tests as one JPEG frame."""
     from tests.test_autocalibrate import ARENA_CORNERS, arena_frames
@@ -315,3 +335,21 @@ def arena_jpeg() -> bytes:
         for packet in stream.encode():
             container.mux(packet)
     return buffer.getvalue()
+
+
+# A read timeout while the body streams is not a URLError; as a storage fault
+# it leaves a proposal to its next attempt instead of answering "no tank".
+def test_a_download_cut_midway_is_a_storage_error(tmp_path, monkeypatch) -> None:
+    class Body:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, _size):
+            raise TimeoutError
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: Body())
+    with pytest.raises(storage.StorageError, match="SOURCE_DOWNLOAD_FAILED: TimeoutError"):
+        storage.download("http://storage.invalid/video", tmp_path / "source")

@@ -18,12 +18,27 @@ func (s *Store) CreateProposal(ctx context.Context, p domain.Proposal) (domain.P
 		return domain.Proposal{}, fmt.Errorf("encode proposal parameters: %w", err)
 	}
 	row, err := s.queries.InsertProposal(ctx, sqlcgen.InsertProposalParams{
-		ParadigmKey: p.ParadigmKey, ParadigmVersion: int32(p.ParadigmVersion), Parameters: params, Frame: p.Frame, FrameType: p.FrameType, CreatedBy: p.CreatedBy,
+		ParadigmKey: p.ParadigmKey, ParadigmVersion: int32(p.ParadigmVersion), Parameters: params, Frame: p.Frame, FrameType: &p.FrameType, CreatedBy: p.CreatedBy,
 	})
 	if err != nil {
 		return domain.Proposal{}, fmt.Errorf("insert proposal: %w", err)
 	}
 	return toProposal(row)
+}
+
+func (s *Store) CreateVideoProposal(ctx context.Context, p domain.Proposal) (bool, error) {
+	params, err := json.Marshal(p.Parameters)
+	if err != nil {
+		return false, fmt.Errorf("encode proposal parameters: %w", err)
+	}
+	rows, err := s.queries.InsertVideoProposal(ctx, sqlcgen.InsertVideoProposalParams{
+		ParadigmKey: p.ParadigmKey, ParadigmVersion: int32(p.ParadigmVersion), Parameters: params, VideoAssetID: &p.VideoAssetID,
+		TestSubjectID: &p.TestSubjectID, RecordingID: &p.RecordingID, CreatedBy: p.CreatedBy,
+	})
+	if err != nil {
+		return false, fmt.Errorf("insert video proposal: %w", err)
+	}
+	return rows > 0, nil
 }
 
 func (s *Store) DeleteProposalsBefore(ctx context.Context, before time.Time) error {
@@ -77,7 +92,7 @@ func (s *Store) UpdateProposal(ctx context.Context, p domain.Proposal) (domain.P
 	}
 	row, err := s.queries.UpdateProposal(ctx, sqlcgen.UpdateProposalParams{
 		ID: p.ID, Status: string(p.Status), Attempt: int32(p.Attempt), WorkerID: optional(p.WorkerID), LeaseExpiresAt: p.LeaseExpiresAt,
-		Result: result, FailureReason: optional(p.FailureReason), FinishedAt: p.FinishedAt,
+		Result: result, FailureReason: optional(p.FailureReason), FinishedAt: p.FinishedAt, CalibrationID: optional(p.CalibrationID),
 	})
 	if err != nil {
 		return domain.Proposal{}, translate(err, application.ErrProposalNotFound, "update proposal")
@@ -91,17 +106,22 @@ func toProposal(r sqlcgen.MiskoCalibrationProposal) (domain.Proposal, error) {
 		return domain.Proposal{}, fmt.Errorf("decode proposal parameters: %w", err)
 	}
 	p := domain.Proposal{
-		ID: r.ID, ParadigmKey: r.ParadigmKey, ParadigmVersion: int(r.ParadigmVersion), Parameters: params, Frame: r.Frame, FrameType: r.FrameType,
-		Status: domain.Status(r.Status), Attempt: int(r.Attempt), LeaseExpiresAt: r.LeaseExpiresAt, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt,
+		ID: r.ID, ParadigmKey: r.ParadigmKey, ParadigmVersion: int(r.ParadigmVersion), Parameters: params, Frame: r.Frame,
+		FrameType: text(r.FrameType), VideoAssetID: text(r.VideoAssetID), TestSubjectID: text(r.TestSubjectID), RecordingID: text(r.RecordingID),
+		CalibrationID: text(r.CalibrationID),
+		Status:        domain.Status(r.Status), Attempt: int(r.Attempt), LeaseExpiresAt: r.LeaseExpiresAt, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt,
 	}
-	if r.WorkerID != nil {
-		p.WorkerID = *r.WorkerID
-	}
-	if r.FailureReason != nil {
-		p.FailureReason = *r.FailureReason
-	}
+	p.WorkerID, p.FailureReason = text(r.WorkerID), text(r.FailureReason)
 	if r.Result != nil {
 		p.Result = json.RawMessage(r.Result)
 	}
 	return p, nil
+}
+
+// text reads a NULL as the empty value.
+func text(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

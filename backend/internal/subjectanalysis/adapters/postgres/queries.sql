@@ -39,6 +39,29 @@ WHERE NOT EXISTS (
 ORDER BY c.created_at, c.test_subject_id
 LIMIT 500;
 
+-- Uncalibrated lists the animals an automatic calibration can unblock: as in
+-- ReadyTestSubjects, but the paradigm version is one a worker can calibrate
+-- without a researcher (automatic, "KEY@version") and nothing is calibrated
+-- for the animal on the test's current video, neither its own calibration nor
+-- its arena's default. An animal whose video was already tried is not
+-- returned, whatever the outcome: what a worker could not calibrate waits
+-- for a researcher.
+-- name: Uncalibrated :many
+SELECT ts.id AS test_subject_id, r.id AS recording_id, a.id AS video_asset_id, t.paradigm_key, t.paradigm_version, er.parameters, r.created_by
+FROM misko.test_subjects ts
+JOIN misko.effective_calibrations ec ON ec.test_subject_id = ts.id
+JOIN misko.test_recordings r ON r.id = ec.recording_id
+JOIN misko.video_assets a ON a.id = r.video_asset_id
+JOIN misko.tests t ON t.id = ts.test_id
+JOIN misko.experiments e ON e.id = ts.experiment_id
+JOIN misko.allocations al ON al.id = ts.allocation_id
+JOIN misko.environment_revisions er ON er.id = ts.environment_revision_id
+WHERE a.status = 'VERIFIED' AND t.status <> 'CANCELLED' AND e.status IN ('RUNNING', 'COMPLETED') AND al.excluded_at IS NULL
+  AND ec.source IS NULL AND (t.paradigm_key || '@' || t.paradigm_version::text) = ANY(@automatic::text[])
+  AND NOT EXISTS (SELECT 1 FROM misko.calibration_proposals p WHERE p.test_subject_id = ts.id AND p.recording_id = r.id)
+ORDER BY r.created_at, ts.id
+LIMIT 500;
+
 -- GetCandidate reads one animal of a test with its current video, if any, and
 -- everything that decides whether it can be analysed.
 -- name: GetCandidate :one

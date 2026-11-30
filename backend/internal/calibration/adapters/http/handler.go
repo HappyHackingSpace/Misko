@@ -376,6 +376,7 @@ type calibrationJSONBody struct {
 	ToleranceCm           float64     `json:"toleranceCm"`
 	AlgorithmVersion      string      `json:"algorithmVersion"`
 	Status                string      `json:"status"`
+	Method                string      `json:"method"`
 	RejectionReason       *string     `json:"rejectionReason"`
 	CreatedBy             string      `json:"createdBy"`
 	CreatedAt             time.Time   `json:"createdAt"`
@@ -391,7 +392,7 @@ func calibrationJSON(c domain.Calibration) calibrationJSONBody {
 			return zoneJSON{Key: z.Key, Pixels: toShapeJSON(z.Pixels), Centimeters: toShapeJSON(z.Centimeters)}
 		}),
 		FitRMSErrorCm: c.FitRMSErrorCm, CheckRMSErrorCm: c.CheckRMSErrorCm, CheckMaxErrorCm: c.CheckMaxErrorCm, ToleranceCm: c.ToleranceCm,
-		AlgorithmVersion: c.AlgorithmVersion, Status: string(c.Status), RejectionReason: nullable(c.RejectionReason),
+		AlgorithmVersion: c.AlgorithmVersion, Status: string(c.Status), Method: string(c.Method), RejectionReason: nullable(c.RejectionReason),
 		CreatedBy: c.CreatedBy, CreatedAt: c.CreatedAt,
 	}
 }

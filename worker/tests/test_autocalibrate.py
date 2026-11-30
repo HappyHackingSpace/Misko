@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import io
 import math
 from pathlib import Path
@@ -141,6 +142,53 @@ def test_run_tank_on_a_rendered_mwm_video(tmp_path: Path) -> None:
         ex, ey = synthetic.project(point["worldX"], point["worldY"], scenes.MWM_CM_TO_PX)
         assert math.hypot(point["pixelX"] - ex, point["pixelY"] - ey) <= 5.0, point
     assert [(p["worldX"], p["worldY"]) for p in proposal["fitPoints"]] == [(50, 0), (0, 50), (-50, 0), (0, -50)]
+
+
+# An automatic calibration has no researcher to confirm it: its CHECK points
+# are the wall as measured on the frames, and through the homography of its
+# FIT points they must lie within the paradigm's 2 cm of the true wall.
+def test_a_video_gets_an_automatic_calibration_with_measured_check_points(tmp_path: Path) -> None:
+    scene, _ = scenes.mwm()
+    source = tmp_path / "mwm.mp4"
+    synthetic.render(source, synthetic.regular(2.0), scenes.swim, scene=scene)
+
+    result = autocalibrate.calibrate_from_video({"paradigmKey": "MWM", "parameters": {"tank_diameter_cm": 2 * scenes.MWM_RADIUS}}, source, samples=5)
+    assert result["detected"] and (result["frameWidth"], result["frameHeight"]) == (WIDTH, HEIGHT)
+    calibration = result["calibration"]
+    fit, checks = calibration["fitPoints"], calibration["checkPoints"]
+    assert [(round(p["worldX"]), round(p["worldY"])) for p in fit] == [(50, 0), (0, 50), (-50, 0), (0, -50)]
+    assert len(checks) >= 8
+    to_cm = np.linalg.inv(_homography([(p["worldX"], p["worldY"]) for p in fit], [(p["pixelX"], p["pixelY"]) for p in fit]))
+    for point in checks:
+        assert math.isclose(math.hypot(point["worldX"], point["worldY"]), scenes.MWM_RADIUS)
+        x, y = synthetic.project(point["pixelX"], point["pixelY"], to_cm)
+        assert math.hypot(x - point["worldX"], y - point["worldY"]) <= 2.0, point
+        assert all(math.hypot(point["pixelX"] - f["pixelX"], point["pixelY"] - f["pixelY"]) > 1 for f in fit)
+
+    assert autocalibrate.calibrate_from_video({"paradigmKey": "NOVEL_OBJECT", "parameters": {}}, source) == {"detected": False, "reason": "UNSUPPORTED_APPARATUS"}
+    assert autocalibrate.calibrate_from_video({"paradigmKey": "MWM", "parameters": {}}, source, samples=3) == {"detected": False, "reason": "NO_TANK_DETECTED"}
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video")
+    assert autocalibrate.calibrate_from_video({"paradigmKey": "MWM", "parameters": {"tank_diameter_cm": 100}}, broken)["detected"] is False
+
+
+def test_a_tank_with_a_hidden_wall_is_not_calibrated_automatically() -> None:
+    rows, cols = np.mgrid[0:HEIGHT, 0:WIDTH]
+    image = np.where((cols + 0.5 - 160) ** 2 + (rows + 0.5 - 120) ** 2 <= 100**2, 70.0, 190.0)
+    tank = autocalibrate.detect_tank([image])
+    assert tank is not None and len(tank.wall) == 12 and autocalibrate.calibrate_tank(tank, 120) is not None
+    assert autocalibrate.calibrate_tank(dataclasses.replace(tank, wall=tank.wall[:5]), 120) is None
+
+
+# A tilted camera moves the tank's centre off the ellipse's centre, which the
+# wall cannot show, so only a tank seen from straight above is calibrated.
+def test_a_tank_seen_at_an_angle_is_not_calibrated_automatically() -> None:
+    rows, cols = np.mgrid[0:HEIGHT, 0:WIDTH]
+    image = np.where((cols + 0.5 - 160) ** 2 / 100**2 + (rows + 0.5 - 120) ** 2 / 90**2 <= 1, 70.0, 190.0)
+    tank = autocalibrate.detect_tank([image])
+    assert tank is not None and len(tank.wall) == 12 and tank.axis_ratio == pytest.approx(0.9, abs=0.005)
+    assert autocalibrate.calibrate_tank(tank, 120) is None
+    assert autocalibrate._unfit(tank) == "TANK_NOT_OVERHEAD"
 
 
 def test_a_rectangular_arena_is_not_a_tank() -> None:

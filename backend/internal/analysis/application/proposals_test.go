@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -20,12 +21,28 @@ type proposalStore struct {
 	purged   time.Time
 }
 
-func (s *proposalStore) Transaction(_ context.Context, fn func(Store) error) error { return fn(s) }
+func (s *proposalStore) Transaction(_ context.Context, fn func(Store) error) error {
+	proposal, queued := s.proposal, s.queued
+	err := fn(s)
+	if err != nil {
+		s.proposal, s.queued = proposal, queued
+	}
+	return err
+}
 
 func (s *proposalStore) CreateProposal(_ context.Context, p domain.Proposal) (domain.Proposal, error) {
 	p.ID = "p-1"
 	s.proposal, s.queued = p, true
 	return p, nil
+}
+
+func (s *proposalStore) CreateVideoProposal(_ context.Context, p domain.Proposal) (bool, error) {
+	if s.proposal.ID != "" {
+		return false, nil
+	}
+	p.ID = "p-1"
+	s.proposal, s.queued = p, true
+	return true, nil
 }
 
 func (s *proposalStore) DeleteProposalsBefore(_ context.Context, before time.Time) error {
@@ -86,7 +103,7 @@ func TestAProposalIsClaimedAndAnswered(t *testing.T) {
 		t.Fatalf("request: %+v %v", p, err)
 	}
 	claimed, err := s.ClaimProposal(ctx, worker)
-	if err != nil || claimed.Attempt != 1 || claimed.WorkerID != worker.ID || string(claimed.Frame) != string(jpegFrame) {
+	if err != nil || claimed.Attempt != 1 || claimed.WorkerID != worker.ID || string(claimed.Frame) != string(jpegFrame) || claimed.VideoURL != "" {
 		t.Fatalf("claim: %+v %v", claimed, err)
 	}
 	if _, err := s.ClaimProposal(ctx, worker); !errors.Is(err, ErrNoJob) {
@@ -99,5 +116,79 @@ func TestAProposalIsClaimedAndAnswered(t *testing.T) {
 	read, err := s.Proposal(ctx, access.Actor{UserID: "v", Role: access.Viewer}, p.ID)
 	if err != nil || string(read.Result) != `{"detected":true}` {
 		t.Fatalf("read: %+v %v", read, err)
+	}
+}
+
+type fakeCalibrator struct {
+	err      error
+	detected []domain.Detection
+}
+
+func (c *fakeCalibrator) CalibrateTestSubject(_ context.Context, testSubjectID, recordingID, createdBy string, d domain.Detection) (string, error) {
+	if testSubjectID != "subject" || recordingID != "rec" || createdBy != "tech" {
+		return "", errors.New("wrong target")
+	}
+	c.detected = append(c.detected, d)
+	return "cal-1", c.err
+}
+
+const tankDetection = `{"detected":true,"frameWidth":640,"frameHeight":480,"calibration":{"measurementPlane":"WATER_SURFACE",
+	"fitPoints":[{"pixelX":500,"pixelY":240,"worldX":60,"worldY":0}],"checkPoints":[{"pixelX":480,"pixelY":150,"worldX":52,"worldY":30}]}}`
+
+// A proposal on a stored video is queued once per animal and video, hands the
+// worker a signed read of that video and stores its answer as a calibration.
+// An answer that cannot become one fails the proposal with the reason.
+func TestAVideoProposalBecomesACalibration(t *testing.T) {
+	request := VideoProposalRequest{ParadigmKey: "MWM", ParadigmVersion: 1, Parameters: map[string]float64{"tank_diameter_cm": 120},
+		VideoAssetID: "asset-1", TestSubjectID: "subject", RecordingID: "rec", CreatedBy: "tech"}
+	for name, tc := range map[string]struct {
+		answer      string
+		refusal     error
+		status      domain.Status
+		calibration string
+		stored      int
+	}{
+		"detected":        {tankDetection, nil, domain.Succeeded, "cal-1", 1},
+		"not detected":    {`{"detected":false,"reason":"NO_TANK_DETECTED"}`, nil, domain.Succeeded, "", 0},
+		"refused":         {tankDetection, fmt.Errorf("%w: the video was replaced", ErrDetectionRefused), domain.Failed, "", 1},
+		"not a detection": {`{"detected":"yes"}`, nil, domain.Failed, "", 0},
+	} {
+		store, calibrator, f := &proposalStore{}, &fakeCalibrator{err: tc.refusal}, newFixture()
+		s := New(Dependencies{Store: store, Objects: f.objects, Sources: f.sources, Catalog: f.catalog, Tokens: fakeTokens{}, Calibrator: calibrator},
+			settings, func() time.Time { return now })
+		if created, err := s.RequestVideoProposal(ctx, request); err != nil || !created {
+			t.Fatalf("%s request: %v %v", name, created, err)
+		}
+		if created, err := s.RequestVideoProposal(ctx, request); err != nil || created {
+			t.Fatalf("%s repeated request: %v %v", name, created, err)
+		}
+		claimed, err := s.ClaimProposal(ctx, worker)
+		if err != nil || !claimed.OnVideo() || claimed.VideoURL == "" || !claimed.LeaseExpiresAt.Equal(now.Add(videoProposalLease)) {
+			t.Fatalf("%s claim: %+v %v", name, claimed, err)
+		}
+		done, err := s.CompleteProposal(ctx, worker, claimed.ID, 1, json.RawMessage(tc.answer))
+		if err != nil || done.Status != tc.status || done.CalibrationID != tc.calibration || len(calibrator.detected) != tc.stored {
+			t.Fatalf("%s complete: %+v %v, stored %d", name, done, err, len(calibrator.detected))
+		}
+		if tc.status == domain.Failed && (done.FailureReason == "" || done.Result != nil) {
+			t.Fatalf("%s failure: %+v", name, done)
+		}
+	}
+
+	bad := request
+	bad.RecordingID = ""
+	s := New(Dependencies{Store: &proposalStore{}, Catalog: newFixture().catalog}, settings, func() time.Time { return now })
+	if _, err := s.RequestVideoProposal(ctx, bad); !errors.Is(err, domain.ErrInvalidProposal) {
+		t.Fatalf("a request without a recording: %v", err)
+	}
+
+	// A video that cannot be signed for leaves the proposal queued, its attempts untouched.
+	store := &proposalStore{}
+	unsigned := New(Dependencies{Store: store, Catalog: newFixture().catalog}, settings, func() time.Time { return now })
+	if _, err := unsigned.RequestVideoProposal(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unsigned.ClaimProposal(ctx, worker); !errors.Is(err, ErrStorageNotConfigured) || store.proposal.Attempt != 0 || !store.queued {
+		t.Fatalf("an unsigned claim: %v %+v", err, store.proposal)
 	}
 }

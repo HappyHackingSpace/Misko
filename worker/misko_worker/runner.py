@@ -10,7 +10,7 @@ from typing import Any
 
 from . import ALGORITHM_VERSION, TIME_MAPPING_VERSION
 from .api import ApiError, WorkerApi
-from .autocalibrate import propose_from_frame
+from .autocalibrate import calibrate_from_video, propose_from_frame
 from .pipeline import NonRetryable, analyze, check_supported, trajectory_document
 from .storage import StorageError, crc32c_base64, download, upload
 from .tracking import TrackerSettings
@@ -51,7 +51,7 @@ def run_once(api: WorkerApi, work_dir: Path, heartbeat_s: float = 60.0, settings
     Returns False when there was nothing to claim."""
     job = api.claim()
     if job is None:
-        return propose_once(api)
+        return propose_once(api, work_dir)
     run = job["run"]
     run_id, attempt = run["id"], run["attempt"]
     subject = (job.get("testSubject") or {}).get("id")
@@ -87,15 +87,26 @@ def run_once(api: WorkerApi, work_dir: Path, heartbeat_s: float = 60.0, settings
     return True
 
 
-def propose_once(api: WorkerApi) -> bool:
-    """Detects the apparatus for one calibration proposal. A proposal whose
-    answer is refused (a lost lease) is left to its next attempt."""
+def propose_once(api: WorkerApi, work_dir: Path) -> bool:
+    """Detects the apparatus for one calibration proposal: on the reference
+    frame it carries, or on its stored video for an automatic calibration. A
+    proposal whose answer is refused (a lost lease) or whose video could not
+    be fetched is left to its next attempt."""
     proposal = api.claim_proposal()
     if proposal is None:
         return False
     proposal_id, attempt = proposal["id"], proposal["attempt"]
     try:
-        result = propose_from_frame(proposal)
+        if proposal.get("video"):
+            with tempfile.TemporaryDirectory(dir=work_dir) as scratch:
+                source = Path(scratch) / "source"
+                download(api.absolute(proposal["video"]["url"]), source)
+                result = calibrate_from_video(proposal, source)
+        else:
+            result = propose_from_frame(proposal)
+    except StorageError as error:
+        log.warning("proposal video not fetched", extra={"run": proposal_id, "attempt": attempt, "reason": str(error)})
+        return True
     except Exception as error:  # noqa: BLE001 - a crash is an answer the researcher can act on
         log.exception("proposal crashed", extra={"run": proposal_id, "attempt": attempt})
         result = {"detected": False, "reason": f"WORKER_ERROR: {type(error).__name__}"}
