@@ -150,8 +150,9 @@ of the table above:
 ### Auto-calibration proposal (experimental)
 
 `misko_worker/autocalibrate.py` detects the rectangular arena floor of an
-overhead recording (the NOVEL_OBJECT box) as the largest high-contrast
-quadrilateral of a few frames sampled over the video, and prints the corner
+overhead recording (the NOVEL_OBJECT box) as the best quadrilateral among the
+large regions of a few frames sampled over the video (the floor need not be
+the largest: a room of the same tone often is), and prints the corner
 pixels with a confidence and a calibration proposal in the arena frame:
 
 ```bash

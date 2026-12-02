@@ -71,6 +71,27 @@ def test_median_removes_the_moving_subject():
     assert_corners_close(detection.corners, ARENA_CORNERS, 3.0)
 
 
+# A lab box as its camera shows it: a dark floor inside pale walls that run
+# out of the frame, in a grey room that is larger than the floor and joined to
+# it by a shadow across the wall. The floor is neither the largest region nor
+# on its own with two tones. The frame is large, as a lab camera's is, so the
+# search runs on a reduced copy and answers in the frame's own pixels.
+def box_in_a_room(scale=5):
+    floor = [(170.0, 60.0), (270.0, 70.0), (262.0, 200.0), (160.0, 190.0)]
+    frames = arena_frames(floor, floor_level=40.0, surround_level=205.0, subject_level=120.0)
+    for frame in frames:
+        frame[:, :120] = 95
+        frame[120:122, 120:168] = 95
+    return [np.kron(frame, np.ones((scale, scale), dtype=np.uint8)) for frame in frames], [(x * scale, y * scale) for x, y in floor]
+
+
+def test_detects_the_floor_of_a_box_in_a_room_of_a_third_tone():
+    frames, floor = box_in_a_room()
+    detection = autocalibrate.detect_arena(frames)
+    assert detection is not None
+    assert_corners_close(detection.corners, floor, 12.0)
+
+
 def test_rejects_featureless_frames():
     rng = np.random.default_rng(5)
     frames = [np.clip(rng.normal(120, 8, (HEIGHT, WIDTH)), 0, 255).astype(np.uint8) for _ in range(5)]
