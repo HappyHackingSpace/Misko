@@ -3,9 +3,10 @@
 The apparatus of NOVEL_OBJECT is a box of arena_width_cm x arena_height_cm seen
 from above, so the arena floor is the largest high-contrast quadrilateral of
 the frame. Detection takes a few frames spread over the video, removes the
-moving subject with a pixelwise median, and finds that quadrilateral: smooth,
-threshold (Otsu, both polarities), largest connected region, convex hull, and
-the four hull vertices spanning the largest quadrilateral. The corners are
+moving subject with a pixelwise median, and finds that quadrilateral on a
+reduced copy: smooth, threshold (Otsu with two and three tones, and texture),
+each large connected region on its own, convex hull, and the four hull
+vertices spanning the largest quadrilateral; the best-scoring region wins. The corners are
 ordered top-left, top-right, bottom-right, bottom-left in image coordinates,
 matching the paradigm's arena frame (origin at a corner, x to the right and
 y down the image), and scored with a confidence in [0, 1].
@@ -41,7 +42,7 @@ import json
 import math
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import av
@@ -71,6 +72,10 @@ _MIN_WALL_POINTS = 8
 # wall points cannot show it. A near-circular image bounds the tilt to about
 # 8 degrees, which keeps that shift to a few percent of the radius.
 _MIN_AXIS_RATIO = 0.99
+# The arena is searched on a frame reduced to about this short side.
+_DETECTION_SIDE = 540
+# Regions of a mask tried as the arena, largest first.
+_MAX_REGIONS = 4
 # Hull vertices kept before the exhaustive corner search.
 _MAX_HULL_VERTICES = 12
 # Hull points this close to the frame edge count as cut off by the camera.
@@ -102,20 +107,20 @@ def detect_arena(images: Sequence[np.ndarray]) -> ArenaDetection | None:
     let the median remove the moving subject."""
     if not images:
         return None
-    background = _static_background(images)
+    background, scale = _reduced(_static_background(images))
     smooth = ndimage.gaussian_filter(background, 2.0)
     threshold = _otsu(smooth)
+    low, high = _otsu3(smooth)
     texture = _local_deviation(background, max(5, round(min(background.shape) / 100)))
-    best = None
     # Bedding on a real floor is as bright as the walls but far more textured,
     # so the textured region is a candidate next to the bright and dark ones.
-    for mask in (smooth > threshold, smooth <= threshold, texture > _otsu(texture)):
-        candidate = _detect_in_mask(mask)
-        if candidate is not None and (best is None or candidate.confidence > best.confidence):
-            best = candidate
+    # A dark floor in a pale box in a grey room needs three tones: with two,
+    # the floor joins the room.
+    masks = (smooth > threshold, smooth <= threshold, texture > _otsu(texture), smooth <= low, smooth > high)
+    best = max((c for mask in masks for c in _detect_in_mask(mask)), key=lambda c: c.confidence, default=None)
     if best is None or best.confidence < MIN_CONFIDENCE:
         return None
-    return best
+    return replace(best, corners=tuple((x * scale, y * scale) for x, y in best.corners))
 
 
 @dataclass(frozen=True)
@@ -362,6 +367,16 @@ def _static_background(images: Sequence[np.ndarray]) -> np.ndarray:
     return np.median(np.stack(grays), axis=0)
 
 
+def _reduced(image: np.ndarray) -> tuple[np.ndarray, int]:
+    """The image averaged over blocks so its short side is about
+    _DETECTION_SIDE, and the block size: the corners of a proposal are
+    adjusted by hand, and a 4K frame costs many seconds at full size."""
+    scale = max(1, min(image.shape) // _DETECTION_SIDE)
+    height, width = image.shape[0] // scale * scale, image.shape[1] // scale * scale
+    blocks = image[:height, :width].reshape(height // scale, scale, width // scale, scale)
+    return blocks.mean(axis=(1, 3)), scale
+
+
 def _local_deviation(image: np.ndarray, window: int) -> np.ndarray:
     mean = ndimage.uniform_filter(image, window)
     return np.sqrt(np.clip(ndimage.uniform_filter(image * image, window) - mean * mean, 0, None))
@@ -384,16 +399,43 @@ def _otsu(image: np.ndarray) -> float:
     return float(centers[np.nanargmax(variance)])
 
 
-def _detect_in_mask(mask: np.ndarray) -> ArenaDetection | None:
-    filled = ndimage.binary_fill_holes(mask)
-    labels, count = ndimage.label(filled)
+def _otsu3(image: np.ndarray) -> tuple[float, float]:
+    """The two thresholds maximizing the between-class variance of three
+    classes of a 128-bin histogram."""
+    low, high = float(image.min()), float(image.max())
+    if high <= low:
+        return low, low
+    bins = 128
+    counts, edges = np.histogram(image, bins=bins, range=(low, high))
+    weights = counts / counts.sum()
+    mass = np.concatenate([[0.0], np.cumsum(weights)])
+    moment = np.concatenate([[0.0], np.cumsum(weights * (edges[:-1] + edges[1:]) / 2)])
+    first, second = np.triu_indices(bins + 1, 1)
+
+    def between(start: np.ndarray | int, end: np.ndarray | int) -> np.ndarray:
+        w, m = mass[end] - mass[start], moment[end] - moment[start]
+        return np.divide(m * m, w, out=np.zeros_like(m), where=w > 0)
+
+    best = int(np.argmax(between(0, first) + between(first, second) + between(second, bins)))
+    return float(edges[first[best]]), float(edges[second[best]])
+
+
+def _detect_in_mask(mask: np.ndarray) -> list[ArenaDetection]:
+    """The arena candidates of a mask: each of its largest regions on its own.
+    The floor is often not the largest one (a room of the same tone is), and
+    an opening cuts the thin bridges that join it to its surroundings."""
+    opened = ndimage.binary_opening(mask, iterations=max(1, round(min(mask.shape) / 270)))
+    labels, count = ndimage.label(opened)
     if count == 0:
-        return None
+        return []
     sizes = ndimage.sum_labels(np.ones_like(labels), labels, index=np.arange(1, count + 1))
-    region = labels == (int(np.argmax(sizes)) + 1)
-    area = float(sizes.max())
-    if area < MIN_AREA_FRACTION * mask.size:
-        return None
+    largest = [i for i in np.argsort(sizes)[::-1][:_MAX_REGIONS] if sizes[i] >= MIN_AREA_FRACTION * mask.size]
+    candidates = (_detect_in_region(ndimage.binary_fill_holes(labels == i + 1)) for i in largest)
+    return [c for c in candidates if c is not None]
+
+
+def _detect_in_region(region: np.ndarray) -> ArenaDetection | None:
+    area = float(np.count_nonzero(region))
     boundary = region & ~ndimage.binary_erosion(region)
     rows, cols = np.nonzero(boundary)
     hull = convex_hull([(float(x) + 0.5, float(y) + 0.5) for y, x in zip(rows, cols)])
@@ -404,7 +446,7 @@ def _detect_in_mask(mask: np.ndarray) -> ArenaDetection | None:
     hull_area = _polygon_area(hull)
     if quad_area <= 0 or hull_area <= 0:
         return None
-    height, width = mask.shape
+    height, width = region.shape
     edge = sum(
         1 for x, y in hull if x < _BORDER_PX or y < _BORDER_PX or x > width - _BORDER_PX or y > height - _BORDER_PX
     )
