@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	access "github.com/HappyHackingSpace/Misko/backend/internal/access/domain"
@@ -35,7 +36,7 @@ type AutoCalibrator interface {
 	CalibrateTestSubject(ctx context.Context, testSubjectID, recordingID, createdBy string, d domain.Detection) (string, error)
 	// References lists the calibrated videos of the animal's arena, other
 	// than recordingID, whose camera view a worker may recognise.
-	References(ctx context.Context, testSubjectID, recordingID string) ([]Reference, error)
+	References(ctx context.Context, p domain.Proposal) ([]Reference, error)
 }
 
 // Reference is a video of an arena that a researcher calibrated, with the
@@ -185,7 +186,7 @@ func (s *Service) references(ctx context.Context, p domain.Proposal) ([]ClaimedR
 	if !p.OnVideo() || s.calibrator == nil {
 		return nil, nil
 	}
-	refs, err := s.calibrator.References(ctx, p.TestSubjectID, p.RecordingID)
+	refs, err := s.calibrator.References(ctx, p)
 	if err != nil {
 		return nil, fmt.Errorf("list calibrated videos: %w", err)
 	}
@@ -241,6 +242,16 @@ func (s *Service) calibrate(ctx context.Context, p domain.Proposal, now time.Tim
 	}
 	if d.Match != nil && (d.Match.CalibrationID == "" || math.IsNaN(d.Match.ShiftX+d.Match.ShiftY) || math.IsInf(d.Match.ShiftX+d.Match.ShiftY, 0)) {
 		return p.Refuse(domain.ReasonInvalidDetection, now), nil
+	}
+	if d.Match != nil {
+		// Only a calibration the worker could have been handed is copied.
+		refs, err := s.calibrator.References(ctx, p)
+		if err != nil {
+			return domain.Proposal{}, fmt.Errorf("references of proposal: %w", err)
+		}
+		if !slices.ContainsFunc(refs, func(r Reference) bool { return r.CalibrationID == d.Match.CalibrationID }) {
+			return p.Refuse(domain.ReasonInvalidDetection, now), nil
+		}
 	}
 	id, err := s.calibrator.CalibrateTestSubject(ctx, p.TestSubjectID, p.RecordingID, p.CreatedBy, d)
 	if errors.Is(err, ErrDetectionRefused) {

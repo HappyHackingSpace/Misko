@@ -135,10 +135,10 @@ def _known_views(api: WorkerApi, references: Any, scratch: Path) -> list[tuple[d
         key = reference["calibrationId"]
         if key not in _views:
             source = scratch / "reference"
-            download(api.absolute(reference["video"]["url"]), source)
             try:
+                download(api.absolute(reference["video"]["url"]), source)
                 view = view_of(sample_frames(source, 9))
-            except CorruptVideo:
+            except (StorageError, CorruptVideo):
                 continue
             if len(_views) >= _MAX_VIEWS:
                 _views.pop(next(iter(_views)))

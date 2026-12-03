@@ -111,7 +111,7 @@ func toProposal(r sqlcgen.MiskoCalibrationProposal) (domain.Proposal, error) {
 		FrameType: text(r.FrameType), VideoAssetID: text(r.VideoAssetID), TestSubjectID: text(r.TestSubjectID), RecordingID: text(r.RecordingID),
 		CalibrationID: text(r.CalibrationID),
 		Status:        domain.Status(r.Status), Attempt: int(r.Attempt), LeaseExpiresAt: r.LeaseExpiresAt, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt,
-		ClaimedAt: r.ClaimedAt,
+		ClaimedAt: r.ClaimedAt, PriorAttempts: int(r.PriorAttempts),
 	}
 	p.WorkerID, p.FailureReason = text(r.WorkerID), text(r.FailureReason)
 	if r.Result != nil {

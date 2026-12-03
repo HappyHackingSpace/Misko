@@ -192,8 +192,10 @@ and other rooms below 0.3; a match needs 0.7, the same frame size, a shift of
 at most 3 % of the frame (a nudged camera, answered in pixels) and the same
 score around every zone drawn on the reference, so a moved object is no match.
 The answer then names that calibration (`match`) and the API copies it. Each
-reference video is read once per worker process. This is tried first and works
-for every paradigm; what follows only applies when no view matched.
+reference video is read once per worker process, and one that cannot be read
+is skipped. This is tried first and works for every paradigm the API sends
+references for (not NOVEL_OBJECT, whose zones name the novel object of each
+recording); what follows only applies when no view matched.
 
 A proposal that carries a `video` instead of a frame is an automatic
 calibration: the API queued it for an animal whose video has nothing

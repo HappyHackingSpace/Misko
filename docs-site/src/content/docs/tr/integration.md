@@ -122,12 +122,14 @@ Bir laboratuvar çok sayıda videoyu birkaç kamera konumundan çeker ve konum
 başına tek kalibrasyon yeterlidir. Bir testteki hayvanın doğrulanmış videosu
 varsa, hiçbir kalibrasyon uygulanmıyorsa ve bir araştırmacı aynı arenanın
 başka bir videosunu kalibre etmişse zamanlayıcı, kalibre edilmiş videoları
-(en çok 8, en yenisi önce) referans gösteren bir öneri sıraya koyar. İşçi
+(en çok 16, en yenisi önce) referans gösteren bir öneri sıraya koyar. İşçi
 videonun durağan arka planını her biriyle karşılaştırır. Kamera görüşü aynıysa
 API o kalibrasyonu hayvana `method: AUTOMATIC` ile kopyalar: araştırmacının
-noktaları ve bölgeleri, kamera biraz oynadıysa birkaç piksel kaydırılarak. Bu
-her paradigmada çalışır, çünkü hiçbir şey algılanmaz: odanın kendisi
-karşılaştırılır. Kalibre edilmiş hiçbir videonun göstermediği bir görüş
+noktaları ve bölgeleri, kamera biraz oynadıysa birkaç piksel kaydırılarak.
+Hiçbir şey algılanmaz, odanın kendisi karşılaştırılır; bu yüzden biri dışında
+her paradigmada çalışır: yeni nesne testinin bölgeleri hangi nesnenin yeni
+olduğunu söyler ve bu her kayıt için ayrı belirlenir, o videolar elle kalibre
+edilir. Kalibre edilmiş hiçbir videonun göstermediği bir görüş
 araştırmacıyı bekler; o görüşten tek bir videonun kalibre edilmesi diğerlerini
 bir sonraki turda serbest bırakır. Görüş ancak çizilen her bölgenin çevresi de
 eşleşirse aynı sayılır; yeri değişmiş bir nesnenin videosu araştırmacıya kalır.

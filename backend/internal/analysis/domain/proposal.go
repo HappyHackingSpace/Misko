@@ -43,8 +43,11 @@ type Proposal struct {
 	CalibrationID   string
 	Status          Status
 	Attempt         int
-	WorkerID        string
-	LeaseExpiresAt  *time.Time
+	// PriorAttempts is the attempt count when the proposal was last queued
+	// again; the attempt limit counts from there.
+	PriorAttempts  int
+	WorkerID       string
+	LeaseExpiresAt *time.Time
 	// ClaimedAt is when the current attempt was leased: what was calibrated
 	// after it was not among the videos the worker compared.
 	ClaimedAt     *time.Time
@@ -106,7 +109,7 @@ func (p Proposal) OnVideo() bool { return p.VideoAssetID != "" }
 // Claim leases a queued proposal, or one whose lease expired with attempts left.
 func (p Proposal) Claim(workerID string, now time.Time, lease time.Duration) (Proposal, error) {
 	expired := p.Status == Running && p.LeaseExpiresAt != nil && !now.Before(*p.LeaseExpiresAt)
-	if (p.Status != Queued && !expired) || p.Attempt >= MaxProposalAttempts {
+	if (p.Status != Queued && !expired) || p.Attempt-p.PriorAttempts >= MaxProposalAttempts {
 		return Proposal{}, ErrNotClaimable
 	}
 	until := now.Add(lease)

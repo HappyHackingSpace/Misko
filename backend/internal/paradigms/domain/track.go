@@ -205,6 +205,13 @@ func calibratedZone(key, role string, label, geometry Text) Zone {
 	return Zone{Key: key, Role: role, Label: label, Geometry: geometry, Calibrated: true, Required: true}
 }
 
+// recordingZone is a calibratedZone whose meaning belongs to one recording.
+func recordingZone(key, role string, label, geometry Text) Zone {
+	z := calibratedZone(key, role, label, geometry)
+	z.PerRecording = true
+	return z
+}
+
 // validOnly tracks every valid sample; calibrated paradigms have no bounds
 // beyond the camera frame.
 func validOnly(s Sample) bool { return s.Valid }

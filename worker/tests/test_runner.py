@@ -333,7 +333,8 @@ def test_a_proposal_names_the_calibration_of_the_view_it_recognises(tmp_path: Pa
     cloud = FakeCloud(source.read_bytes(), [])
     proposal = {"id": "p-1", "attempt": 1, "paradigmKey": "NOVEL_OBJECT", "paradigmVersion": 1, "parameters": {},
                 "video": {"url": "/gcs/source?generation=42"},
-                "references": [{"calibrationId": "c-9", "video": {"url": "/gcs/source?generation=42"}, "zones": []}]}
+                "references": [{"calibrationId": "c-gone", "video": {"url": "/gcs/missing"}, "zones": []},
+                               {"calibrationId": "c-9", "video": {"url": "/gcs/source?generation=42"}, "zones": []}]}
     cloud.proposals = [proposal]
     api = WorkerApi(f"http://127.0.0.1:{cloud.port}", TOKEN)
     runner._views.clear()

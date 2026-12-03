@@ -180,7 +180,7 @@ func TestAVideoOfACalibratedViewTakesItsCalibration(t *testing.T) {
 	tick()
 	code, claimed := claim()
 	references, _ := claimed["references"].([]any)
-	if code != 200 || claimed["attempt"] != 1.0 || len(references) != 1 {
+	if code != 200 || claimed["attempt"] != 2.0 || len(references) != 1 {
 		t.Fatalf("claim after a calibration: %d %v", code, claimed)
 	}
 	reference := references[0].(map[string]any)

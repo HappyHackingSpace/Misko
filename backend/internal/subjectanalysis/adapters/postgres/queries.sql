@@ -68,7 +68,7 @@ WHERE a.status = 'VERIFIED' AND t.status <> 'CANCELLED' AND e.status IN ('RUNNIN
           AND NOT EXISTS (
               SELECT 1 FROM misko.calibration_proposals p
               WHERE p.test_subject_id = ts.id AND p.recording_id = r.id
-                AND (p.calibration_id IS NOT NULL OR p.status = 'QUEUED' OR p.claimed_at >= c.created_at))))
+                AND (p.calibration_id IS NOT NULL OR p.status IN ('QUEUED', 'RUNNING') OR p.claimed_at >= c.created_at))))
 ORDER BY r.created_at, ts.id
 LIMIT 500;
 

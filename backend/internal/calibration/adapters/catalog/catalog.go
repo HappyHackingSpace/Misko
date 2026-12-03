@@ -26,7 +26,7 @@ func (Catalog) Requirement(key string, version int, parameters map[string]float6
 	}
 	for _, z := range p.Zones {
 		if z.Calibrated {
-			req.Zones = append(req.Zones, domain.ZoneRequirement{Key: z.Key, Required: z.Required})
+			req.Zones = append(req.Zones, domain.ZoneRequirement{Key: z.Key, Required: z.Required, PerRecording: z.PerRecording})
 		}
 	}
 	if needs.Bounds != nil {

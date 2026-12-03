@@ -166,12 +166,13 @@ RETURNING *;
 
 -- One automatic calibration per animal and video. A repeated request queues
 -- the same row again when it ended without a calibration, and changes
--- nothing while it is pending or once it stored one.
+-- nothing while it is pending or once it stored one. The attempts keep
+-- counting, so a late answer to the earlier run is stale.
 -- name: InsertVideoProposal :execrows
 INSERT INTO misko.calibration_proposals AS p (paradigm_key, paradigm_version, parameters, video_asset_id, test_subject_id, recording_id, status, created_by)
 VALUES (@paradigm_key, @paradigm_version, @parameters, @video_asset_id, @test_subject_id, @recording_id, 'QUEUED', @created_by)
 ON CONFLICT (test_subject_id, recording_id) WHERE test_subject_id IS NOT NULL DO UPDATE
-SET status = 'QUEUED', attempt = 0, worker_id = NULL, lease_expires_at = NULL, result = NULL, failure_reason = NULL, finished_at = NULL,
+SET status = 'QUEUED', prior_attempts = p.attempt, worker_id = NULL, lease_expires_at = NULL, result = NULL, failure_reason = NULL, finished_at = NULL,
     claimed_at = NULL, parameters = EXCLUDED.parameters
 WHERE p.status IN ('SUCCEEDED', 'FAILED') AND p.calibration_id IS NULL;
 
@@ -188,7 +189,7 @@ SELECT * FROM misko.calibration_proposals WHERE id = @id FOR UPDATE;
 -- A proposal whose lease expired is claimable again while attempts remain.
 -- name: ClaimNextProposal :one
 SELECT * FROM misko.calibration_proposals p
-WHERE (p.status = 'QUEUED' OR (p.status = 'RUNNING' AND p.lease_expires_at <= @now::timestamptz AND p.attempt < 3))
+WHERE (p.status = 'QUEUED' OR (p.status = 'RUNNING' AND p.lease_expires_at <= @now::timestamptz AND p.attempt - p.prior_attempts < 3))
   AND (p.paradigm_key || '@' || p.paradigm_version::text) = ANY(@capabilities::text[])
 ORDER BY p.created_at, p.id
 LIMIT 1
@@ -197,7 +198,7 @@ FOR UPDATE SKIP LOCKED;
 -- name: FailExpiredProposals :exec
 UPDATE misko.calibration_proposals
 SET status = 'FAILED', lease_expires_at = NULL, failure_reason = 'LEASE_EXPIRED', finished_at = @now::timestamptz
-WHERE status = 'RUNNING' AND lease_expires_at <= @now::timestamptz AND attempt >= 3;
+WHERE status = 'RUNNING' AND lease_expires_at <= @now::timestamptz AND attempt - prior_attempts >= 3;
 
 -- name: UpdateProposal :one
 UPDATE misko.calibration_proposals

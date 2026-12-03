@@ -248,8 +248,8 @@ func (a analysisCalibrator) CalibrateTestSubject(ctx context.Context, testSubjec
 	return c.ID, nil
 }
 
-func (a analysisCalibrator) References(ctx context.Context, testSubjectID, recordingID string) ([]analysisapp.Reference, error) {
-	refs, err := a.calibration.References(ctx, testSubjectID, recordingID)
+func (a analysisCalibrator) References(ctx context.Context, p analysisdomain.Proposal) ([]analysisapp.Reference, error) {
+	refs, err := a.calibration.References(ctx, p.TestSubjectID, p.RecordingID, p.ParadigmKey, p.ParadigmVersion, p.Parameters)
 	if err != nil {
 		return nil, err
 	}

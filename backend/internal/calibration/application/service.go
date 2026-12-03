@@ -190,16 +190,33 @@ func (s *Service) CalibrateFromReference(ctx context.Context, testSubjectID, rec
 		if err != nil {
 			return domain.Input{}, refusal(err, ErrCalibrationNotFound)
 		}
-		if ref.Status != domain.Valid || ref.Scope() != domain.ScopeOverride || ref.EnvironmentRevisionID != subject.EnvironmentRevisionID ||
-			ref.FrameWidth != frameWidth || ref.FrameHeight != frameHeight {
+		if ref.Status != domain.Valid || ref.Method != domain.Manual || ref.Scope() != domain.ScopeOverride ||
+			ref.EnvironmentRevisionID != subject.EnvironmentRevisionID || ref.FrameWidth != frameWidth || ref.FrameHeight != frameHeight {
 			return domain.Input{}, fmt.Errorf("%w: the reference is not a calibrated video of this arena", ErrAutomaticRefused)
+		}
+		req, err := s.catalog.Requirement(subject.ParadigmKey, subject.ParadigmVersion, subject.Parameters)
+		if err != nil {
+			return domain.Input{}, err
+		}
+		if !req.Transferable() {
+			return domain.Input{}, fmt.Errorf("%w: the zones of this paradigm are drawn for each recording", ErrAutomaticRefused)
+		}
+		// A researcher may have corrected the reference since the worker read it.
+		chain, err := tx.Overrides(ctx, ref.TestSubjectID)
+		if err != nil {
+			return domain.Input{}, err
+		}
+		if latest := domain.LatestOn(chain, ref.RecordingID); latest == nil || latest.ID != ref.ID {
+			return domain.Input{}, fmt.Errorf("%w: the reference was corrected", ErrAutomaticRefused)
 		}
 		return ref.Moved(shiftX, shiftY), nil
 	})
 }
 
-// maxReferences bounds the calibrated videos a worker compares one video with.
-const maxReferences = 8
+// maxReferences bounds the calibrated videos a worker compares one video
+// with. A lab calibrates one video per camera position, so an arena has few;
+// a worker reads each once and keeps its view.
+const maxReferences = 16
 
 // Reference is a video of an arena that a researcher calibrated.
 type Reference struct {
@@ -210,8 +227,16 @@ type Reference struct {
 // References lists the calibrated videos of the animal's arena a worker may
 // recognise the camera view of recordingID in: the latest valid calibration a
 // researcher made on each other verified video, newest first. Calibrations
-// copied from one are not listed, so an error is not copied on.
-func (s *Service) References(ctx context.Context, testSubjectID, recordingID string) ([]Reference, error) {
+// copied from one are not listed, so an error is not copied on, and a
+// paradigm whose zones are drawn for each recording has none.
+func (s *Service) References(ctx context.Context, testSubjectID, recordingID, paradigmKey string, paradigmVersion int, parameters map[string]float64) ([]Reference, error) {
+	req, err := s.catalog.Requirement(paradigmKey, paradigmVersion, parameters)
+	if err != nil {
+		return nil, err
+	}
+	if !req.Transferable() {
+		return nil, nil
+	}
 	return s.store.References(ctx, testSubjectID, recordingID, maxReferences)
 }
 

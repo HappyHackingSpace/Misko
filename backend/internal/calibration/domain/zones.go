@@ -26,6 +26,9 @@ var (
 type ZoneRequirement struct {
 	Key      string
 	Required bool
+	// PerRecording marks a zone whose meaning is decided for each recording
+	// (which object is the novel one), so it is never copied from another.
+	PerRecording bool
 }
 
 type Vertex struct{ X, Y float64 }

@@ -2589,7 +2589,8 @@ paths:
                     the API stores it as the animal's AUTOMATIC calibration, VALID or REJECTED by its CHECK points, and
                     fails the proposal when it cannot be stored. When the video shows the camera view of a referenced
                     calibration, "match": {"calibrationId", "score", "shiftX", "shiftY"} replaces "calibration": the API
-                    copies that calibration with its zones, its pixels moved by the shift.
+                    copies that calibration with its zones, its pixels moved by the shift, when it was among the
+                    references and is still the researcher's latest on its video.
       responses:
         '200': {description: Stored, content: {application/json: {schema: {$ref: '#/components/schemas/CalibrationProposal'}}}}
         '400': {$ref: '#/components/responses/Problem'}
@@ -3711,10 +3712,10 @@ components:
             url: {type: string, description: Signed read of the stored video; a path on the API with local storage}
         references:
           type: array
-          maxItems: 8
+          maxItems: 16
           description: >-
             Videos of the same arena that a researcher calibrated, newest first, for a proposal on a video. Absent
-            when there is none.
+            when there is none, and for a paradigm whose zones are drawn for each recording (NOVEL_OBJECT).
           items:
             type: object
             required: [calibrationId, video, zones]

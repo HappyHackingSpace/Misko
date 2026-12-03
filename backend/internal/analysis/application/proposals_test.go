@@ -132,8 +132,8 @@ func (c *fakeCalibrator) CalibrateTestSubject(_ context.Context, testSubjectID, 
 	return "cal-1", c.err
 }
 
-func (c *fakeCalibrator) References(_ context.Context, testSubjectID, recordingID string) ([]Reference, error) {
-	if testSubjectID != "subject" || recordingID != "rec" {
+func (c *fakeCalibrator) References(_ context.Context, p domain.Proposal) ([]Reference, error) {
+	if p.TestSubjectID != "subject" || p.RecordingID != "rec" {
 		return nil, errors.New("wrong target")
 	}
 	return []Reference{{CalibrationID: "c-9", VideoAssetID: "asset-9", Zones: []domain.Zone{{Key: "novel"}}}}, nil
@@ -165,6 +165,7 @@ func TestAVideoProposalBecomesACalibration(t *testing.T) {
 		"not a detection": {`{"detected":"yes"}`, nil, domain.Failed, "", 0},
 		"known view":      {viewMatch, nil, domain.Succeeded, "cal-1", 1},
 		"unnamed view":    {`{"detected":true,"match":{"calibrationId":""}}`, nil, domain.Failed, "", 0},
+		"unoffered view":  {`{"detected":true,"match":{"calibrationId":"c-0"}}`, nil, domain.Failed, "", 0},
 	} {
 		store, calibrator, f := &proposalStore{}, &fakeCalibrator{err: tc.refusal}, newFixture()
 		s := New(Dependencies{Store: store, Objects: f.objects, Sources: f.sources, Catalog: f.catalog, Tokens: fakeTokens{}, Calibrator: calibrator},

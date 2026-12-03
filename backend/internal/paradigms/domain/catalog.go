@@ -116,11 +116,14 @@ type Parameter struct {
 }
 
 // Zone is derived from parameters, or Calibrated when its shapes come with the
-// input (for example from per-video calibration).
+// input (for example from per-video calibration). A calibrated zone is
+// PerRecording when what it marks is decided for each recording and cannot be
+// read off the apparatus: which of two objects is the novel one.
 type Zone struct {
 	Key, Role            string
 	Label, Geometry      Text
 	Calibrated, Required bool
+	PerRecording         bool
 }
 
 // TrialType is a kind of trial a protocol step can run.
