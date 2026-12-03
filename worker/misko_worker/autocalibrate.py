@@ -240,8 +240,8 @@ def calibrate_from_video(proposal: dict, video: Path, samples: int = 9, known: S
         images = sample_frames(video, samples)
     except CorruptVideo as error:
         return {"detected": False, "reason": str(error)}
-    view = view_of(images) if known else None
-    matches = [(found, reference) for reference, calibrated in known if (found := match(view, calibrated, reference.get("zones") or ())) is not None]
+    view = view_of(images) if known and images else None
+    matches = [(found, reference) for reference, calibrated in known if view is not None and (found := match(view, calibrated, reference.get("zones") or ())) is not None]
     if matches:
         found, reference = max(matches, key=lambda pair: pair[0].score)
         return {
