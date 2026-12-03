@@ -547,8 +547,17 @@ JOIN misko.experiments e ON e.id = ts.experiment_id
 JOIN misko.allocations al ON al.id = ts.allocation_id
 JOIN misko.environment_revisions er ON er.id = ts.environment_revision_id
 WHERE a.status = 'VERIFIED' AND t.status <> 'CANCELLED' AND e.status IN ('RUNNING', 'COMPLETED') AND al.excluded_at IS NULL
-  AND ec.source IS NULL AND (t.paradigm_key || '@' || t.paradigm_version::text) = ANY($1::text[])
-  AND NOT EXISTS (SELECT 1 FROM misko.calibration_proposals p WHERE p.test_subject_id = ts.id AND p.recording_id = r.id)
+  AND ec.source IS NULL
+  AND (((t.paradigm_key || '@' || t.paradigm_version::text) = ANY($1::text[])
+        AND NOT EXISTS (SELECT 1 FROM misko.calibration_proposals p WHERE p.test_subject_id = ts.id AND p.recording_id = r.id))
+    OR EXISTS (
+        SELECT 1 FROM misko.calibrations c
+        WHERE c.environment_revision_id = ts.environment_revision_id AND c.test_subject_id IS NOT NULL AND c.recording_id <> r.id
+          AND c.status = 'VALID' AND c.method = 'MANUAL'
+          AND NOT EXISTS (
+              SELECT 1 FROM misko.calibration_proposals p
+              WHERE p.test_subject_id = ts.id AND p.recording_id = r.id
+                AND (p.calibration_id IS NOT NULL OR p.status = 'QUEUED' OR p.claimed_at >= c.created_at))))
 ORDER BY r.created_at, ts.id
 LIMIT 500
 `
@@ -564,12 +573,13 @@ type UncalibratedRow struct {
 }
 
 // Uncalibrated lists the animals an automatic calibration can unblock: as in
-// ReadyTestSubjects, but the paradigm version is one a worker can calibrate
-// without a researcher (automatic, "KEY@version") and nothing is calibrated
-// for the animal on the test's current video, neither its own calibration nor
-// its arena's default. An animal whose video was already tried is not
-// returned, whatever the outcome: what a worker could not calibrate waits
-// for a researcher.
+// ReadyTestSubjects, but nothing is calibrated for the animal on the test's
+// current video, neither its own calibration nor its arena's default, and a
+// worker has something new to try. Either the paradigm version is one it
+// measures without a researcher (automatic, "KEY@version") and the video was
+// never tried, or a researcher calibrated another video of the arena that the
+// video was not compared with yet: it may show the same camera view. What a
+// worker could not calibrate waits for a researcher.
 func (q *Queries) Uncalibrated(ctx context.Context, automatic []string) ([]UncalibratedRow, error) {
 	rows, err := q.db.Query(ctx, uncalibrated, automatic)
 	if err != nil {

@@ -118,7 +118,21 @@ calibration routes. Proposals are deleted after a day.
 
 ## Automatic calibration
 
-A video needs no researcher when its paradigm's calibration has no zone drawn
+A lab records many videos from a few camera positions, and one calibration
+per position is enough. When an animal of a test has a verified video and
+nothing calibrated, and a researcher calibrated another video of the same
+arena, the scheduler queues a proposal that references the calibrated videos
+(at most 8, newest first). The worker compares the static background of the
+video with each of them. Where the camera view is the same, the API copies
+that calibration to the animal with `method: AUTOMATIC`: the researcher's
+points and zones, moved by a few pixels when the camera was nudged. This works
+for every paradigm, because nothing is detected: the room itself is compared.
+A view no calibrated video shows waits for a researcher, and calibrating one
+video of it releases the others on the next tick. A view only counts as the
+same when the surroundings of every drawn zone match too, so an object that
+was moved keeps its video for a researcher.
+
+A video also needs no researcher when its paradigm's calibration has no zone drawn
 by hand: today the Morris water maze, whose tank alone defines it. When an
 animal of a test has a verified video and nothing calibrated (no calibration
 of its own on that video and no default of its arena), the scheduler queues a

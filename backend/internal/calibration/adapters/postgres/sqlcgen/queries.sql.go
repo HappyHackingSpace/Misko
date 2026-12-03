@@ -537,6 +537,61 @@ func (q *Queries) ListOverrides(ctx context.Context, testSubjectID *string) ([]M
 	return items, nil
 }
 
+const listReferences = `-- name: ListReferences :many
+SELECT picked.id, picked.video_asset_id
+FROM (
+    SELECT DISTINCT ON (latest.recording_id) latest.id, r.video_asset_id, latest.created_at
+    FROM (
+        SELECT DISTINCT ON (c.test_subject_id, c.recording_id) c.id, c.recording_id, c.status, c.method, c.created_at
+        FROM misko.calibrations c
+        JOIN misko.test_subjects s ON s.environment_revision_id = c.environment_revision_id
+        WHERE s.id = $1 AND c.test_subject_id IS NOT NULL AND c.recording_id <> $2
+        ORDER BY c.test_subject_id, c.recording_id, c.created_at DESC, c.id DESC
+    ) latest
+    JOIN misko.test_recordings r ON r.id = latest.recording_id
+    JOIN misko.video_assets a ON a.id = r.video_asset_id
+    WHERE latest.status = 'VALID' AND latest.method = 'MANUAL' AND a.status = 'VERIFIED'
+    ORDER BY latest.recording_id, latest.created_at DESC
+) picked
+ORDER BY picked.created_at DESC, picked.id DESC
+LIMIT $3
+`
+
+type ListReferencesParams struct {
+	TestSubjectID string
+	RecordingID   *string
+	MaxRows       int32
+}
+
+type ListReferencesRow struct {
+	ID           string
+	VideoAssetID string
+}
+
+// The calibrated videos of an animal's arena: per animal and video the latest
+// calibration decides, and it counts when a researcher made it and it is
+// VALID. One per video (animals of one video share its view), newest first,
+// without the animal's own video.
+func (q *Queries) ListReferences(ctx context.Context, arg ListReferencesParams) ([]ListReferencesRow, error) {
+	rows, err := q.db.Query(ctx, listReferences, arg.TestSubjectID, arg.RecordingID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReferencesRow
+	for rows.Next() {
+		var i ListReferencesRow
+		if err := rows.Scan(&i.ID, &i.VideoAssetID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTrialCalibrations = `-- name: ListTrialCalibrations :many
 SELECT id, environment_revision_id, test_subject_id, recording_id, supersedes_id, camera_id, frame_width, frame_height, crop_x, crop_y, crop_width, crop_height, reference_frame_us, measurement_plane, fit_points, check_points, transform, fit_rms_error_cm, check_rms_error_cm, check_max_error_cm, tolerance_cm, algorithm_version, status, rejection_reason, created_by, created_at, trial_id, video_asset_id, chain_id, method FROM misko.calibrations WHERE trial_id = $1 ORDER BY created_at, id
 `

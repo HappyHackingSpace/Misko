@@ -120,7 +120,7 @@ func (q *Queries) ClaimNext(ctx context.Context, arg ClaimNextParams) (MiskoAnal
 }
 
 const claimNextProposal = `-- name: ClaimNextProposal :one
-SELECT id, paradigm_key, paradigm_version, parameters, frame, frame_type, status, attempt, worker_id, lease_expires_at, result, failure_reason, created_by, created_at, finished_at, video_asset_id, test_subject_id, recording_id, calibration_id FROM misko.calibration_proposals p
+SELECT id, paradigm_key, paradigm_version, parameters, frame, frame_type, status, attempt, worker_id, lease_expires_at, result, failure_reason, created_by, created_at, finished_at, video_asset_id, test_subject_id, recording_id, calibration_id, claimed_at FROM misko.calibration_proposals p
 WHERE (p.status = 'QUEUED' OR (p.status = 'RUNNING' AND p.lease_expires_at <= $1::timestamptz AND p.attempt < 3))
   AND (p.paradigm_key || '@' || p.paradigm_version::text) = ANY($2::text[])
 ORDER BY p.created_at, p.id
@@ -157,6 +157,7 @@ func (q *Queries) ClaimNextProposal(ctx context.Context, arg ClaimNextProposalPa
 		&i.TestSubjectID,
 		&i.RecordingID,
 		&i.CalibrationID,
+		&i.ClaimedAt,
 	)
 	return i, err
 }
@@ -618,7 +619,7 @@ func (q *Queries) GetJob(ctx context.Context, id string) (MiskoAnalysisJob, erro
 }
 
 const getProposal = `-- name: GetProposal :one
-SELECT id, paradigm_key, paradigm_version, parameters, frame, frame_type, status, attempt, worker_id, lease_expires_at, result, failure_reason, created_by, created_at, finished_at, video_asset_id, test_subject_id, recording_id, calibration_id FROM misko.calibration_proposals WHERE id = $1
+SELECT id, paradigm_key, paradigm_version, parameters, frame, frame_type, status, attempt, worker_id, lease_expires_at, result, failure_reason, created_by, created_at, finished_at, video_asset_id, test_subject_id, recording_id, calibration_id, claimed_at FROM misko.calibration_proposals WHERE id = $1
 `
 
 func (q *Queries) GetProposal(ctx context.Context, id string) (MiskoCalibrationProposal, error) {
@@ -644,6 +645,7 @@ func (q *Queries) GetProposal(ctx context.Context, id string) (MiskoCalibrationP
 		&i.TestSubjectID,
 		&i.RecordingID,
 		&i.CalibrationID,
+		&i.ClaimedAt,
 	)
 	return i, err
 }
@@ -651,7 +653,7 @@ func (q *Queries) GetProposal(ctx context.Context, id string) (MiskoCalibrationP
 const insertProposal = `-- name: InsertProposal :one
 INSERT INTO misko.calibration_proposals (paradigm_key, paradigm_version, parameters, frame, frame_type, status, created_by)
 VALUES ($1, $2, $3, $4, $5, 'QUEUED', $6)
-RETURNING id, paradigm_key, paradigm_version, parameters, frame, frame_type, status, attempt, worker_id, lease_expires_at, result, failure_reason, created_by, created_at, finished_at, video_asset_id, test_subject_id, recording_id, calibration_id
+RETURNING id, paradigm_key, paradigm_version, parameters, frame, frame_type, status, attempt, worker_id, lease_expires_at, result, failure_reason, created_by, created_at, finished_at, video_asset_id, test_subject_id, recording_id, calibration_id, claimed_at
 `
 
 type InsertProposalParams struct {
@@ -693,14 +695,18 @@ func (q *Queries) InsertProposal(ctx context.Context, arg InsertProposalParams) 
 		&i.TestSubjectID,
 		&i.RecordingID,
 		&i.CalibrationID,
+		&i.ClaimedAt,
 	)
 	return i, err
 }
 
 const insertVideoProposal = `-- name: InsertVideoProposal :execrows
-INSERT INTO misko.calibration_proposals (paradigm_key, paradigm_version, parameters, video_asset_id, test_subject_id, recording_id, status, created_by)
+INSERT INTO misko.calibration_proposals AS p (paradigm_key, paradigm_version, parameters, video_asset_id, test_subject_id, recording_id, status, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED', $7)
-ON CONFLICT (test_subject_id, recording_id) WHERE test_subject_id IS NOT NULL DO NOTHING
+ON CONFLICT (test_subject_id, recording_id) WHERE test_subject_id IS NOT NULL DO UPDATE
+SET status = 'QUEUED', attempt = 0, worker_id = NULL, lease_expires_at = NULL, result = NULL, failure_reason = NULL, finished_at = NULL,
+    claimed_at = NULL, parameters = EXCLUDED.parameters
+WHERE p.status IN ('SUCCEEDED', 'FAILED') AND p.calibration_id IS NULL
 `
 
 type InsertVideoProposalParams struct {
@@ -713,7 +719,9 @@ type InsertVideoProposalParams struct {
 	CreatedBy       string
 }
 
-// One automatic calibration per animal and video: a repeated request inserts nothing.
+// One automatic calibration per animal and video. A repeated request queues
+// the same row again when it ended without a calibration, and changes
+// nothing while it is pending or once it stored one.
 func (q *Queries) InsertVideoProposal(ctx context.Context, arg InsertVideoProposalParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertVideoProposal,
 		arg.ParadigmKey,
@@ -1297,7 +1305,7 @@ func (q *Queries) LockJob(ctx context.Context, id string) (MiskoAnalysisJob, err
 }
 
 const lockProposal = `-- name: LockProposal :one
-SELECT id, paradigm_key, paradigm_version, parameters, frame, frame_type, status, attempt, worker_id, lease_expires_at, result, failure_reason, created_by, created_at, finished_at, video_asset_id, test_subject_id, recording_id, calibration_id FROM misko.calibration_proposals WHERE id = $1 FOR UPDATE
+SELECT id, paradigm_key, paradigm_version, parameters, frame, frame_type, status, attempt, worker_id, lease_expires_at, result, failure_reason, created_by, created_at, finished_at, video_asset_id, test_subject_id, recording_id, calibration_id, claimed_at FROM misko.calibration_proposals WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockProposal(ctx context.Context, id string) (MiskoCalibrationProposal, error) {
@@ -1323,6 +1331,7 @@ func (q *Queries) LockProposal(ctx context.Context, id string) (MiskoCalibration
 		&i.TestSubjectID,
 		&i.RecordingID,
 		&i.CalibrationID,
+		&i.ClaimedAt,
 	)
 	return i, err
 }
@@ -1456,9 +1465,9 @@ const updateProposal = `-- name: UpdateProposal :one
 UPDATE misko.calibration_proposals
 SET status = $1, attempt = $2, worker_id = $3, lease_expires_at = $4,
     result = $5, failure_reason = $6, finished_at = $7,
-    calibration_id = $8
-WHERE id = $9
-RETURNING id, paradigm_key, paradigm_version, parameters, frame, frame_type, status, attempt, worker_id, lease_expires_at, result, failure_reason, created_by, created_at, finished_at, video_asset_id, test_subject_id, recording_id, calibration_id
+    calibration_id = $8, claimed_at = $9
+WHERE id = $10
+RETURNING id, paradigm_key, paradigm_version, parameters, frame, frame_type, status, attempt, worker_id, lease_expires_at, result, failure_reason, created_by, created_at, finished_at, video_asset_id, test_subject_id, recording_id, calibration_id, claimed_at
 `
 
 type UpdateProposalParams struct {
@@ -1470,6 +1479,7 @@ type UpdateProposalParams struct {
 	FailureReason  *string
 	FinishedAt     *time.Time
 	CalibrationID  *string
+	ClaimedAt      *time.Time
 	ID             string
 }
 
@@ -1483,6 +1493,7 @@ func (q *Queries) UpdateProposal(ctx context.Context, arg UpdateProposalParams) 
 		arg.FailureReason,
 		arg.FinishedAt,
 		arg.CalibrationID,
+		arg.ClaimedAt,
 		arg.ID,
 	)
 	var i MiskoCalibrationProposal
@@ -1506,6 +1517,7 @@ func (q *Queries) UpdateProposal(ctx context.Context, arg UpdateProposalParams) 
 		&i.TestSubjectID,
 		&i.RecordingID,
 		&i.CalibrationID,
+		&i.ClaimedAt,
 	)
 	return i, err
 }

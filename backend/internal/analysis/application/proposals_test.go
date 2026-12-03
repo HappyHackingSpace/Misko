@@ -132,12 +132,23 @@ func (c *fakeCalibrator) CalibrateTestSubject(_ context.Context, testSubjectID, 
 	return "cal-1", c.err
 }
 
+func (c *fakeCalibrator) References(_ context.Context, testSubjectID, recordingID string) ([]Reference, error) {
+	if testSubjectID != "subject" || recordingID != "rec" {
+		return nil, errors.New("wrong target")
+	}
+	return []Reference{{CalibrationID: "c-9", VideoAssetID: "asset-9", Zones: []domain.Zone{{Key: "novel"}}}}, nil
+}
+
+const viewMatch = `{"detected":true,"frameWidth":640,"frameHeight":480,"match":{"calibrationId":"c-9","score":0.93,"shiftX":3,"shiftY":-2}}`
+
 const tankDetection = `{"detected":true,"frameWidth":640,"frameHeight":480,"calibration":{"measurementPlane":"WATER_SURFACE",
 	"fitPoints":[{"pixelX":500,"pixelY":240,"worldX":60,"worldY":0}],"checkPoints":[{"pixelX":480,"pixelY":150,"worldX":52,"worldY":30}]}}`
 
 // A proposal on a stored video is queued once per animal and video, hands the
-// worker a signed read of that video and stores its answer as a calibration.
-// An answer that cannot become one fails the proposal with the reason.
+// worker a signed read of that video and of the calibrated videos of the
+// arena, and stores its answer as a calibration: what it measured, or the
+// calibration of the view it recognised. An answer that cannot become one
+// fails the proposal with the reason.
 func TestAVideoProposalBecomesACalibration(t *testing.T) {
 	request := VideoProposalRequest{ParadigmKey: "MWM", ParadigmVersion: 1, Parameters: map[string]float64{"tank_diameter_cm": 120},
 		VideoAssetID: "asset-1", TestSubjectID: "subject", RecordingID: "rec", CreatedBy: "tech"}
@@ -152,6 +163,8 @@ func TestAVideoProposalBecomesACalibration(t *testing.T) {
 		"not detected":    {`{"detected":false,"reason":"NO_TANK_DETECTED"}`, nil, domain.Succeeded, "", 0},
 		"refused":         {tankDetection, fmt.Errorf("%w: the video was replaced", ErrDetectionRefused), domain.Failed, "", 1},
 		"not a detection": {`{"detected":"yes"}`, nil, domain.Failed, "", 0},
+		"known view":      {viewMatch, nil, domain.Succeeded, "cal-1", 1},
+		"unnamed view":    {`{"detected":true,"match":{"calibrationId":""}}`, nil, domain.Failed, "", 0},
 	} {
 		store, calibrator, f := &proposalStore{}, &fakeCalibrator{err: tc.refusal}, newFixture()
 		s := New(Dependencies{Store: store, Objects: f.objects, Sources: f.sources, Catalog: f.catalog, Tokens: fakeTokens{}, Calibrator: calibrator},
@@ -163,8 +176,12 @@ func TestAVideoProposalBecomesACalibration(t *testing.T) {
 			t.Fatalf("%s repeated request: %v %v", name, created, err)
 		}
 		claimed, err := s.ClaimProposal(ctx, worker)
-		if err != nil || !claimed.OnVideo() || claimed.VideoURL == "" || !claimed.LeaseExpiresAt.Equal(now.Add(videoProposalLease)) {
+		if err != nil || !claimed.OnVideo() || claimed.VideoURL == "" || !claimed.LeaseExpiresAt.Equal(now.Add(videoProposalLease)) ||
+			claimed.ClaimedAt == nil || !claimed.ClaimedAt.Equal(now) {
 			t.Fatalf("%s claim: %+v %v", name, claimed, err)
+		}
+		if refs := claimed.References; len(refs) != 1 || refs[0].CalibrationID != "c-9" || refs[0].VideoURL == "" || refs[0].Zones[0].Key != "novel" {
+			t.Fatalf("%s references: %+v", name, refs)
 		}
 		done, err := s.CompleteProposal(ctx, worker, claimed.ID, 1, json.RawMessage(tc.answer))
 		if err != nil || done.Status != tc.status || done.CalibrationID != tc.calibration || len(calibrator.detected) != tc.stored {
@@ -172,6 +189,9 @@ func TestAVideoProposalBecomesACalibration(t *testing.T) {
 		}
 		if tc.status == domain.Failed && (done.FailureReason == "" || done.Result != nil) {
 			t.Fatalf("%s failure: %+v", name, done)
+		}
+		if name == "known view" && (calibrator.detected[0].Match == nil || *calibrator.detected[0].Match != domain.ViewMatch{CalibrationID: "c-9", Score: 0.93, ShiftX: 3, ShiftY: -2}) {
+			t.Fatalf("the recognised view reaches the calibrator: %+v", calibrator.detected[0])
 		}
 	}
 

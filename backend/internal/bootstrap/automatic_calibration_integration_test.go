@@ -113,3 +113,109 @@ func TestAVideoWithoutCalibrationIsCalibratedAutomatically(t *testing.T) {
 		t.Fatalf("a video is tried once: %s", n)
 	}
 }
+
+// A video no worker could calibrate is tried again once a researcher
+// calibrates another video of its arena: the claim then references that
+// video, and when the worker recognises its camera view the animal takes the
+// researcher's calibration, moved by the camera's shift, and is analysed.
+func TestAVideoOfACalibratedViewTakesItsCalibration(t *testing.T) {
+	ctx := context.Background()
+	a := newStudyAPI(t, newStudyObjects())
+	w := newStudyWorld(t, a.pool, "EXP-VIEW")
+	env := w.id("INSERT INTO misko.environments (name, paradigm_key) VALUES ('Uncalibrated pool', 'MWM') RETURNING id")
+	w.arenas[0] = w.id(`INSERT INTO misko.environment_revisions (environment_id, paradigm_key, paradigm_version, number, parameters, created_by)
+		VALUES ($1, 'MWM', 1, 1, '{"tank_diameter_cm": 120, "platform_diameter_cm": 10, "platform_x_cm": 30, "platform_y_cm": 30}', $2) RETURNING id`, env, studyAuthor)
+	first, second := w.allocate("G1", "M-V1"), w.allocate("G2", "M-V2")
+	w.start()
+	calibratedTest, calibrated := w.session("Baseline", first)
+	test, waiting := w.session("Day 14", second)
+	register := map[string]any{"name": "mwm tracker", "modelVersion": "tracker 3.0", "capabilities": []any{map[string]any{"paradigmKey": "MWM", "paradigmVersion": 1}}}
+	worker := "Worker " + a.expect("register", "POST", "/api/analysis/workers", "SUPERADMIN", register, 201, "")["token"].(string)
+	tick := func() {
+		t.Helper()
+		if err := a.api.AnalysisTick(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func() (int, map[string]any) {
+		t.Helper()
+		return a.send("POST", "/api/worker/proposals/claim", worker, map[string]any{})
+	}
+	answer := func(claimed, result map[string]any) map[string]any {
+		t.Helper()
+		status, done := a.send("POST", "/api/worker/proposals/"+claimed["id"].(string)+"/result", worker, map[string]any{"attempt": claimed["attempt"], "result": result})
+		if status != 200 {
+			t.Fatalf("answer: %d %v", status, done)
+		}
+		return done
+	}
+	status := func() map[string]any {
+		t.Helper()
+		return a.expect("status", "GET", "/api/tests/"+test+"/calibration-status", "VIEWER", nil, 200, "")["data"].([]any)[0].(map[string]any)
+	}
+
+	// Nothing is calibrated in the arena: both videos are tried, with nothing to compare, and no tank is found.
+	tick()
+	for range 2 {
+		code, claimed := claim()
+		if code != 200 || claimed["references"] != nil {
+			t.Fatalf("first claim: %d %v", code, claimed)
+		}
+		answer(claimed, map[string]any{"detected": false, "reason": "NO_TANK_DETECTED"})
+	}
+	tick()
+	if code, _ := claim(); code != 204 {
+		t.Fatalf("a video that was tried is not tried again without a reason: %d", code)
+	}
+
+	detection := tankDetection(0)["calibration"].(map[string]any)
+	manual := a.expect("manual calibration", "POST", "/api/tests/"+calibratedTest+"/subjects/"+calibrated[0]+"/calibrations", "SUPERADMIN", map[string]any{
+		"cameraId": "pool camera", "frameWidth": 640, "frameHeight": 480, "crop": map[string]any{"x": 0, "y": 0, "width": 640, "height": 480},
+		"referenceFrameUs": 1000000, "measurementPlane": "WATER_SURFACE", "fitPoints": detection["fitPoints"], "checkPoints": detection["checkPoints"]}, 201, "")
+	if manual["status"] != "VALID" || manual["method"] != "MANUAL" {
+		t.Fatalf("manual calibration: %v", manual)
+	}
+
+	// The other video of the arena is tried again, now against the calibrated one.
+	tick()
+	code, claimed := claim()
+	references, _ := claimed["references"].([]any)
+	if code != 200 || claimed["attempt"] != 1.0 || len(references) != 1 {
+		t.Fatalf("claim after a calibration: %d %v", code, claimed)
+	}
+	reference := references[0].(map[string]any)
+	if url, _ := reference["video"].(map[string]any)["url"].(string); reference["calibrationId"] != manual["id"] || url == "" {
+		t.Fatalf("reference: %v", reference)
+	}
+	if subject := w.id("SELECT test_subject_id::text FROM misko.calibration_proposals WHERE id = $1", claimed["id"]); subject != waiting[0] {
+		t.Fatalf("the waiting animal is retried, not the calibrated one: %s", subject)
+	}
+	done := answer(claimed, map[string]any{"detected": true, "frameWidth": 640, "frameHeight": 480, "confidence": 0.95,
+		"match": map[string]any{"calibrationId": manual["id"], "score": 0.95, "shiftX": 4, "shiftY": -3}})
+	if done["status"] != "SUCCEEDED" || done["calibrationId"] == nil {
+		t.Fatalf("answer: %v", done)
+	}
+
+	got := status()
+	copied, _ := got["calibration"].(map[string]any)
+	if got["status"] != "CALIBRATED" || got["source"] != "OVERRIDE" || copied["method"] != "AUTOMATIC" || copied["id"] != done["calibrationId"] || copied["cameraId"] != "pool camera" {
+		t.Fatalf("the animal takes the calibration of the view: %v", got)
+	}
+	from, to := manual["fitPoints"].([]any)[0].(map[string]any), copied["fitPoints"].([]any)[0].(map[string]any)
+	if to["pixelX"] != from["pixelX"].(float64)+4 || to["pixelY"] != from["pixelY"].(float64)-3 || to["worldX"] != from["worldX"] {
+		t.Fatalf("the points move with the camera: %v -> %v", from, to)
+	}
+
+	tick()
+	tick()
+	runs := a.expect("runs", "GET", "/api/tests/"+test+"/analysis-runs", "VIEWER", nil, 200, "")["data"].([]any)
+	if len(runs) != 1 || runs[0].(map[string]any)["calibrationId"] != copied["id"] {
+		t.Fatalf("the animal is analysed with the copied calibration: %v", runs)
+	}
+	if code, _ := claim(); code != 204 {
+		t.Fatalf("nothing left to claim: %d", code)
+	}
+	if n := w.id("SELECT count(*)::text FROM misko.calibration_proposals"); n != "2" {
+		t.Fatalf("one proposal per animal and video, queued again in place: %s", n)
+	}
+}

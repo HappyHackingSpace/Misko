@@ -143,6 +143,25 @@ func (s *Store) EnvironmentCalibrations(ctx context.Context, revisionID string) 
 	return s.toCalibrations(ctx, rows)
 }
 
+func (s *Store) References(ctx context.Context, testSubjectID, recordingID string, limit int) ([]application.Reference, error) {
+	if !pgtx.ValidUUID(testSubjectID) || !pgtx.ValidUUID(recordingID) {
+		return nil, nil
+	}
+	rows, err := s.queries.ListReferences(ctx, sqlcgen.ListReferencesParams{TestSubjectID: testSubjectID, RecordingID: &recordingID, MaxRows: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("list references: %w", err)
+	}
+	out := make([]application.Reference, 0, len(rows))
+	for _, row := range rows {
+		c, err := s.Calibration(ctx, row.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, application.Reference{Calibration: c, VideoAssetID: row.VideoAssetID})
+	}
+	return out, nil
+}
+
 func (s *Store) Calibration(ctx context.Context, id string) (domain.Calibration, error) {
 	if !pgtx.ValidUUID(id) {
 		return domain.Calibration{}, application.ErrCalibrationNotFound

@@ -91,6 +91,10 @@ type Store interface {
 	Overrides(ctx context.Context, testSubjectID string) ([]domain.Calibration, error)
 	// EnvironmentCalibrations lists a revision's default calibrations oldest first.
 	EnvironmentCalibrations(ctx context.Context, revisionID string) ([]domain.Calibration, error)
+	// References lists the latest VALID calibration a researcher made on
+	// each verified video of the animal's arena other than recordingID,
+	// newest first.
+	References(ctx context.Context, testSubjectID, recordingID string, limit int) ([]Reference, error)
 	// Calibration returns ErrCalibrationNotFound for an unknown id.
 	Calibration(ctx context.Context, id string) (domain.Calibration, error)
 	// Trial returns ErrTrialNotFound for an unknown or deleted paradigm trial.
@@ -171,6 +175,47 @@ func (s *Service) Calibrate(ctx context.Context, actor access.Actor, testID, tes
 // animal on it, its own calibration or the arena's default. Repeating a
 // measurement of the same video returns the calibration it already stored.
 func (s *Service) CalibrateAutomatically(ctx context.Context, testSubjectID, recordingID, createdBy string, in domain.Input) (domain.Calibration, error) {
+	return s.automatically(ctx, testSubjectID, recordingID, createdBy, func(Store, TestSubjectRef) (domain.Input, error) { return in, nil })
+}
+
+// CalibrateFromReference gives an animal the calibration of another video of
+// its arena that a worker recognised as the same camera view: the points and
+// zones a researcher placed there, moved by the camera's shift in pixels. It
+// is an automatic calibration like CalibrateAutomatically and refused in the
+// same cases, and when the reference is not a valid calibration of a video
+// of this arena with this frame size.
+func (s *Service) CalibrateFromReference(ctx context.Context, testSubjectID, recordingID, createdBy, referenceID string, frameWidth, frameHeight int, shiftX, shiftY float64) (domain.Calibration, error) {
+	return s.automatically(ctx, testSubjectID, recordingID, createdBy, func(tx Store, subject TestSubjectRef) (domain.Input, error) {
+		ref, err := tx.Calibration(ctx, referenceID)
+		if err != nil {
+			return domain.Input{}, refusal(err, ErrCalibrationNotFound)
+		}
+		if ref.Status != domain.Valid || ref.Scope() != domain.ScopeOverride || ref.EnvironmentRevisionID != subject.EnvironmentRevisionID ||
+			ref.FrameWidth != frameWidth || ref.FrameHeight != frameHeight {
+			return domain.Input{}, fmt.Errorf("%w: the reference is not a calibrated video of this arena", ErrAutomaticRefused)
+		}
+		return ref.Moved(shiftX, shiftY), nil
+	})
+}
+
+// maxReferences bounds the calibrated videos a worker compares one video with.
+const maxReferences = 8
+
+// Reference is a video of an arena that a researcher calibrated.
+type Reference struct {
+	Calibration  domain.Calibration
+	VideoAssetID string
+}
+
+// References lists the calibrated videos of the animal's arena a worker may
+// recognise the camera view of recordingID in: the latest valid calibration a
+// researcher made on each other verified video, newest first. Calibrations
+// copied from one are not listed, so an error is not copied on.
+func (s *Service) References(ctx context.Context, testSubjectID, recordingID string) ([]Reference, error) {
+	return s.store.References(ctx, testSubjectID, recordingID, maxReferences)
+}
+
+func (s *Service) automatically(ctx context.Context, testSubjectID, recordingID, createdBy string, input func(Store, TestSubjectRef) (domain.Input, error)) (domain.Calibration, error) {
 	now := s.now().UTC().Truncate(time.Microsecond)
 	var out domain.Calibration
 	err := s.store.Transaction(ctx, func(tx Store) error {
@@ -204,12 +249,17 @@ func (s *Service) CalibrateAutomatically(ctx context.Context, testSubjectID, rec
 				return fmt.Errorf("%w: the video is already calibrated", ErrAutomaticRefused)
 			}
 		}
+		in, err := input(tx, subject)
+		if err != nil {
+			return err
+		}
 		req, err := s.catalog.Requirement(subject.ParadigmKey, subject.ParadigmVersion, subject.Parameters)
 		if err != nil {
 			return err
 		}
 		// The animal's chain spans its videos: a calibration of an earlier
 		// video is superseded.
+		in.SupersedesID = ""
 		if latest != nil {
 			in.SupersedesID = latest.ID
 		}

@@ -156,6 +156,36 @@ type Calibration struct {
 	CreatedAt        time.Time
 }
 
+// Moved is the input of the same calibration seen by a camera that moved by
+// (dx, dy) pixels: every pixel a researcher placed moves with the image, the
+// centimetres stay. The crop moves too, as far as the frame allows. No frame
+// of the other video was read, so there is no reference frame.
+func (c Calibration) Moved(dx, dy float64) Input {
+	move := func(points []Correspondence) []Correspondence {
+		out := make([]Correspondence, len(points))
+		for i, p := range points {
+			out[i] = Correspondence{PixelX: p.PixelX + dx, PixelY: p.PixelY + dy, WorldX: p.WorldX, WorldY: p.WorldY}
+		}
+		return out
+	}
+	crop := c.Crop
+	crop.X = min(max(crop.X+int(math.Round(dx)), 0), c.FrameWidth-crop.Width)
+	crop.Y = min(max(crop.Y+int(math.Round(dy)), 0), c.FrameHeight-crop.Height)
+	in := Input{CameraID: c.CameraID, FrameWidth: c.FrameWidth, FrameHeight: c.FrameHeight, Crop: crop,
+		Plane: c.Plane, Fit: move(c.Fit), Check: move(c.Check)}
+	for _, z := range c.Zones {
+		shape := cloneShape(z.Pixels)
+		if shape.Circle != nil {
+			shape.Circle.X, shape.Circle.Y = shape.Circle.X+dx, shape.Circle.Y+dy
+		}
+		for i := range shape.Polygon {
+			shape.Polygon[i].X, shape.Polygon[i].Y = shape.Polygon[i].X+dx, shape.Polygon[i].Y+dy
+		}
+		in.Zones = append(in.Zones, ZoneInput{Key: z.Key, Shape: shape})
+	}
+	return in
+}
+
 // New fits the transform and validates it against the CHECK points. Invalid
 // input is an error; a fit whose CHECK error exceeds the tolerance is returned
 // as REJECTED so the attempt is kept.

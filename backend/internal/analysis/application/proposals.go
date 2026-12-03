@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	access "github.com/HappyHackingSpace/Misko/backend/internal/access/domain"
@@ -32,6 +33,23 @@ type AutoCalibrator interface {
 	// CalibrateTestSubject returns the id of the stored calibration, VALID or
 	// REJECTED, or an error wrapping ErrDetectionRefused.
 	CalibrateTestSubject(ctx context.Context, testSubjectID, recordingID, createdBy string, d domain.Detection) (string, error)
+	// References lists the calibrated videos of the animal's arena, other
+	// than recordingID, whose camera view a worker may recognise.
+	References(ctx context.Context, testSubjectID, recordingID string) ([]Reference, error)
+}
+
+// Reference is a video of an arena that a researcher calibrated, with the
+// zones drawn on it: where the view is the same, so is the calibration.
+type Reference struct {
+	CalibrationID string
+	VideoAssetID  string
+	Zones         []domain.Zone
+}
+
+// ClaimedReference is a Reference with a signed read of its video.
+type ClaimedReference struct {
+	Reference
+	VideoURL string
 }
 
 // VideoProposalRequest asks for the automatic calibration of one animal of a
@@ -89,17 +107,23 @@ func (s *Service) RequestVideoProposal(ctx context.Context, r VideoProposalReque
 // video it detects on, empty for a proposal on a reference frame.
 type ClaimedProposal struct {
 	domain.Proposal
-	VideoURL string
+	VideoURL   string
+	References []ClaimedReference
 }
 
 func (s *Service) proposalVideoURL(ctx context.Context, p domain.Proposal) (string, error) {
 	if !p.OnVideo() {
 		return "", nil
 	}
+	return s.videoURL(ctx, p.VideoAssetID)
+}
+
+// videoURL signs a read of a stored video for a worker.
+func (s *Service) videoURL(ctx context.Context, assetID string) (string, error) {
 	if s.objects == nil {
 		return "", ErrStorageNotConfigured
 	}
-	video, err := s.sources.Source(ctx, p.VideoAssetID)
+	video, err := s.sources.Source(ctx, assetID)
 	if err != nil {
 		return "", err
 	}
@@ -143,11 +167,35 @@ func (s *Service) ClaimProposal(ctx context.Context, w domain.Worker) (ClaimedPr
 		}
 		// Inside the transaction: a video that cannot be signed for must not
 		// cost the proposal one of its attempts.
-		out.VideoURL, err = s.proposalVideoURL(ctx, out.Proposal)
+		if out.VideoURL, err = s.proposalVideoURL(ctx, out.Proposal); err != nil {
+			return err
+		}
+		out.References, err = s.references(ctx, out.Proposal)
 		return err
 	})
 	if err != nil {
 		return ClaimedProposal{}, err
+	}
+	return out, nil
+}
+
+// references lists the calibrated videos a proposal on a video is compared
+// with, each with a signed read.
+func (s *Service) references(ctx context.Context, p domain.Proposal) ([]ClaimedReference, error) {
+	if !p.OnVideo() || s.calibrator == nil {
+		return nil, nil
+	}
+	refs, err := s.calibrator.References(ctx, p.TestSubjectID, p.RecordingID)
+	if err != nil {
+		return nil, fmt.Errorf("list calibrated videos: %w", err)
+	}
+	out := make([]ClaimedReference, 0, len(refs))
+	for _, ref := range refs {
+		url, err := s.videoURL(ctx, ref.VideoAssetID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ClaimedReference{Reference: ref, VideoURL: url})
 	}
 	return out, nil
 }
@@ -190,6 +238,9 @@ func (s *Service) calibrate(ctx context.Context, p domain.Proposal, now time.Tim
 	}
 	if !d.Detected {
 		return p, nil
+	}
+	if d.Match != nil && (d.Match.CalibrationID == "" || math.IsNaN(d.Match.ShiftX+d.Match.ShiftY) || math.IsInf(d.Match.ShiftX+d.Match.ShiftY, 0)) {
+		return p.Refuse(domain.ReasonInvalidDetection, now), nil
 	}
 	id, err := s.calibrator.CalibrateTestSubject(ctx, p.TestSubjectID, p.RecordingID, p.CreatedBy, d)
 	if errors.Is(err, ErrDetectionRefused) {
