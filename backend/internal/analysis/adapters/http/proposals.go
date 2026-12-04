@@ -49,6 +49,15 @@ type claimedProposalJSON struct {
 	FrameType       string             `json:"frameType,omitempty"`
 	Frame           []byte             `json:"frame,omitempty"`
 	Video           *claimedVideoJSON  `json:"video,omitempty"`
+	// References are calibrated videos of the same arena; a video with the
+	// camera view of one takes its calibration.
+	References []claimedReferenceJSON `json:"references,omitempty"`
+}
+
+type claimedReferenceJSON struct {
+	CalibrationID string           `json:"calibrationId"`
+	Video         claimedVideoJSON `json:"video"`
+	Zones         []zoneJSON       `json:"zones"`
 }
 
 type claimedVideoJSON struct {
@@ -83,6 +92,12 @@ func (h handler) claimProposal(w http.ResponseWriter, r *http.Request, worker do
 		Parameters: p.Parameters, FrameType: p.FrameType, Frame: p.Frame}
 	if p.VideoURL != "" {
 		out.Video = &claimedVideoJSON{URL: p.VideoURL}
+	}
+	for _, ref := range p.References {
+		out.References = append(out.References, claimedReferenceJSON{CalibrationID: ref.CalibrationID, Video: claimedVideoJSON{URL: ref.VideoURL},
+			Zones: mapSlice(ref.Zones, func(z domain.Zone) zoneJSON {
+				return zoneJSON{Key: z.Key, Pixels: toShape(z.Pixels), Centimeters: toShape(z.Centimeters)}
+			})})
 	}
 	h.respond(w, r, http.StatusOK, out, err)
 }

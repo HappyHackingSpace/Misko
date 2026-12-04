@@ -47,8 +47,8 @@ func novelObjectV1() definition {
 				gapParameter,
 			},
 			Zones: []Zone{
-				calibratedZone("novel_object", "OBJECT", T("Novel object", "Yeni nesne"), zoneGeometry("novel", "yeni")),
-				calibratedZone("familiar_object", "OBJECT", T("Familiar object", "Tanıdık nesne"), zoneGeometry("familiar", "tanıdık")),
+				recordingZone("novel_object", "OBJECT", T("Novel object", "Yeni nesne"), zoneGeometry("novel", "yeni")),
+				recordingZone("familiar_object", "OBJECT", T("Familiar object", "Tanıdık nesne"), zoneGeometry("familiar", "tanıdık")),
 			},
 			Events: []EventDefinition{{Type: "exploration", Kind: IntervalEvent, Labels: []string{"novel", "familiar"},
 				Label: T("Object exploration", "Nesne keşfi"),

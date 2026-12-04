@@ -228,11 +228,17 @@ const automaticCamera = "automatic"
 type analysisCalibrator struct{ calibration *calibrationapp.Service }
 
 func (a analysisCalibrator) CalibrateTestSubject(ctx context.Context, testSubjectID, recordingID, createdBy string, d analysisdomain.Detection) (string, error) {
-	in := calibrationdomain.Input{CameraID: automaticCamera, FrameWidth: d.FrameWidth, FrameHeight: d.FrameHeight,
-		Crop:  calibrationdomain.Rect{Width: d.FrameWidth, Height: d.FrameHeight},
-		Plane: calibrationdomain.Plane(d.Calibration.MeasurementPlane), Fit: correspondences(d.Calibration.FitPoints),
-		Check: correspondences(d.Calibration.CheckPoints)}
-	c, err := a.calibration.CalibrateAutomatically(ctx, testSubjectID, recordingID, createdBy, in)
+	var c calibrationdomain.Calibration
+	var err error
+	if m := d.Match; m != nil {
+		c, err = a.calibration.CalibrateFromReference(ctx, testSubjectID, recordingID, createdBy, m.CalibrationID, d.FrameWidth, d.FrameHeight, m.ShiftX, m.ShiftY)
+	} else {
+		in := calibrationdomain.Input{CameraID: automaticCamera, FrameWidth: d.FrameWidth, FrameHeight: d.FrameHeight,
+			Crop:  calibrationdomain.Rect{Width: d.FrameWidth, Height: d.FrameHeight},
+			Plane: calibrationdomain.Plane(d.Calibration.MeasurementPlane), Fit: correspondences(d.Calibration.FitPoints),
+			Check: correspondences(d.Calibration.CheckPoints)}
+		c, err = a.calibration.CalibrateAutomatically(ctx, testSubjectID, recordingID, createdBy, in)
+	}
 	if errors.Is(err, calibrationapp.ErrAutomaticRefused) {
 		return "", fmt.Errorf("%w: %v", analysisapp.ErrDetectionRefused, err)
 	}
@@ -240,6 +246,22 @@ func (a analysisCalibrator) CalibrateTestSubject(ctx context.Context, testSubjec
 		return "", err
 	}
 	return c.ID, nil
+}
+
+func (a analysisCalibrator) References(ctx context.Context, p analysisdomain.Proposal) ([]analysisapp.Reference, error) {
+	refs, err := a.calibration.References(ctx, p.TestSubjectID, p.RecordingID, p.ParadigmKey, p.ParadigmVersion, p.Parameters)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]analysisapp.Reference, 0, len(refs))
+	for _, ref := range refs {
+		zones := make([]analysisdomain.Zone, 0, len(ref.Calibration.Zones))
+		for _, z := range ref.Calibration.Zones {
+			zones = append(zones, analysisdomain.Zone{Key: z.Key, Pixels: shape(z.Pixels), Centimeters: shape(z.Centimeters)})
+		}
+		out = append(out, analysisapp.Reference{CalibrationID: ref.Calibration.ID, VideoAssetID: ref.VideoAssetID, Zones: zones})
+	}
+	return out, nil
 }
 
 func correspondences(points []analysisdomain.DetectedPoint) []calibrationdomain.Correspondence {

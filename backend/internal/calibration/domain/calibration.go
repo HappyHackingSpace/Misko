@@ -11,6 +11,7 @@ package domain
 import (
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -108,6 +109,12 @@ type Requirement struct {
 	Zones []ZoneRequirement
 }
 
+// Transferable tells whether a calibration of one video holds for another
+// video of the same camera view: every zone marks the apparatus itself.
+func (r Requirement) Transferable() bool {
+	return !slices.ContainsFunc(r.Zones, func(z ZoneRequirement) bool { return z.PerRecording })
+}
+
 type Input struct {
 	CameraID                string
 	FrameWidth, FrameHeight int
@@ -154,6 +161,42 @@ type Calibration struct {
 	Method           Method
 	CreatedBy        string
 	CreatedAt        time.Time
+}
+
+// Moved is the input of the same calibration seen by a camera that moved by
+// (dx, dy) pixels: every pixel a researcher placed moves with the image, the
+// centimetres stay. The crop moves too and is cut at the frame; it grows to
+// whole pixels outwards, so a point on its edge stays inside. No frame of the
+// other video was read, so there is no reference frame.
+func (c Calibration) Moved(dx, dy float64) Input {
+	move := func(points []Correspondence) []Correspondence {
+		out := make([]Correspondence, len(points))
+		for i, p := range points {
+			out[i] = Correspondence{PixelX: p.PixelX + dx, PixelY: p.PixelY + dy, WorldX: p.WorldX, WorldY: p.WorldY}
+		}
+		return out
+	}
+	span := func(start, size int, shift float64, limit int) (int, int) {
+		low := max(int(math.Floor(float64(start)+shift)), 0)
+		high := min(int(math.Ceil(float64(start+size)+shift)), limit)
+		return low, high - low
+	}
+	var crop Rect
+	crop.X, crop.Width = span(c.Crop.X, c.Crop.Width, dx, c.FrameWidth)
+	crop.Y, crop.Height = span(c.Crop.Y, c.Crop.Height, dy, c.FrameHeight)
+	in := Input{CameraID: c.CameraID, FrameWidth: c.FrameWidth, FrameHeight: c.FrameHeight, Crop: crop,
+		Plane: c.Plane, Fit: move(c.Fit), Check: move(c.Check)}
+	for _, z := range c.Zones {
+		shape := cloneShape(z.Pixels)
+		if shape.Circle != nil {
+			shape.Circle.X, shape.Circle.Y = shape.Circle.X+dx, shape.Circle.Y+dy
+		}
+		for i := range shape.Polygon {
+			shape.Polygon[i].X, shape.Polygon[i].Y = shape.Polygon[i].X+dx, shape.Polygon[i].Y+dy
+		}
+		in.Zones = append(in.Zones, ZoneInput{Key: z.Key, Shape: shape})
+	}
+	return in
 }
 
 // New fits the transform and validates it against the CHECK points. Invalid
@@ -252,6 +295,17 @@ func (c Calibration) Video() string {
 }
 
 // Latest returns the calibration no other calibration supersedes, or nil.
+// LatestOn returns the newest calibration of a chain made on one video, the
+// one that decides for it, or nil.
+func LatestOn(chain []Calibration, recordingID string) *Calibration {
+	for i := len(chain) - 1; i >= 0; i-- {
+		if chain[i].RecordingID == recordingID {
+			return &chain[i]
+		}
+	}
+	return nil
+}
+
 func Latest(chain []Calibration) *Calibration {
 	superseded := map[string]bool{}
 	for _, c := range chain {

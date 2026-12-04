@@ -210,6 +210,8 @@ type MiskoCalibrationProposal struct {
 	TestSubjectID   *string
 	RecordingID     *string
 	CalibrationID   *string
+	ClaimedAt       pgtype.Timestamptz
+	PriorAttempts   int32
 }
 
 type MiskoCalibrationZone struct {

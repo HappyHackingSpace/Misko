@@ -5,6 +5,7 @@ import (
 	"errors"
 	access "github.com/HappyHackingSpace/Misko/backend/internal/access/domain"
 	"github.com/HappyHackingSpace/Misko/backend/internal/calibration/domain"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -190,6 +191,9 @@ func (fakeCatalog) Requirement(key string, _ int, _ map[string]float64) (domain.
 	if key == "UNCALIBRATED" {
 		return domain.Requirement{}, nil
 	}
+	if key == "LABELLED" {
+		return domain.Requirement{Required: true, ToleranceCm: 2, Zones: []domain.ZoneRequirement{{Key: "lanes", Required: true, PerRecording: true}}}, nil
+	}
 	if key == "ZONED" {
 		return domain.Requirement{Required: true, ToleranceCm: 2, Zones: []domain.ZoneRequirement{{Key: "lanes", Required: true}, {Key: "extra", Required: false}}}, nil
 	}
@@ -198,11 +202,13 @@ func (fakeCatalog) Requirement(key string, _ int, _ map[string]float64) (domain.
 
 type fakeStore struct {
 	Store
-	calls         []string
-	video         string
-	paradigm      string
-	missing       bool
-	chain         []domain.Calibration
+	calls    []string
+	video    string
+	paradigm string
+	missing  bool
+	chain    []domain.Calibration
+	// others is the override chain of the animal a reference belongs to.
+	others        []domain.Calibration
 	envChain      []domain.Calibration
 	noRevision    bool
 	source        domain.Source
@@ -252,15 +258,23 @@ func (f *fakeStore) CurrentVideo(context.Context, string) (VideoRef, error) {
 	return VideoRef{RecordingID: "rec", Status: withDefault(f.video, VideoVerified)}, nil
 }
 
-func (f *fakeStore) Overrides(context.Context, string) ([]domain.Calibration, error) {
+func (f *fakeStore) References(context.Context, string, string, int) ([]Reference, error) {
+	f.record("References")
+	return nil, nil
+}
+
+func (f *fakeStore) Overrides(_ context.Context, testSubjectID string) ([]domain.Calibration, error) {
 	f.record("Overrides")
+	if testSubjectID == "other" {
+		return f.others, nil
+	}
 	return f.chain, nil
 }
 
 func (f *fakeStore) Calibration(_ context.Context, id string) (domain.Calibration, error) {
 	f.record("Calibration")
 	if id != f.stored.ID {
-		return domain.Calibration{}, errors.New("unknown calibration")
+		return domain.Calibration{}, ErrCalibrationNotFound
 	}
 	return f.stored, nil
 }
@@ -364,6 +378,88 @@ func TestCalibrateAutomaticallyFillsOnlyAGap(t *testing.T) {
 		"invalid points":     {&fakeStore{}, "rec", few},
 	} {
 		_, err := New(tc.store, fakeCatalog{}, clock).CalibrateAutomatically(ctx, "subject", tc.recording, "tech", tc.in)
+		if !errors.Is(err, ErrAutomaticRefused) || slices.Contains(tc.store.calls, "CreateCalibration") {
+			t.Errorf("%s: err=%v calls=%v", name, err, tc.store.calls)
+		}
+	}
+}
+
+// A paradigm whose zones are drawn for each recording has no references.
+func TestReferencesAreOnlyOfferedWhenTheZonesTransfer(t *testing.T) {
+	store := &fakeStore{}
+	if refs, err := New(store, fakeCatalog{}, clock).References(ctx, "subject", "rec", "LABELLED", 1, nil); err != nil || refs != nil || len(store.calls) != 0 {
+		t.Fatalf("labelled: %v %v %v", refs, err, store.calls)
+	}
+	if _, err := New(store, fakeCatalog{}, clock).References(ctx, "subject", "rec", "ZONED", 1, nil); err != nil || !slices.Contains(store.calls, "References") {
+		t.Fatalf("zoned: %v %v", err, store.calls)
+	}
+}
+
+// A video with the camera view of a calibrated one takes its calibration:
+// the researcher's points and zones, moved by the camera's shift. The copy is
+// an automatic calibration of this animal on this video, and refused unless
+// the reference is a valid calibration of a video of the same arena.
+func TestCalibrateFromReferenceCopiesTheCalibrationOfAKnownView(t *testing.T) {
+	zoned := input()
+	zoned.Zones = []domain.ZoneInput{{Key: "lanes", Shape: domain.Shape{Circle: &domain.Circle{X: 900, Y: 500, Radius: 40}}},
+		{Key: "lanes", Shape: domain.Shape{Polygon: []domain.Vertex{{X: 300, Y: 300}, {X: 500, Y: 300}, {X: 400, Y: 450}}}}}
+	zoned.Crop = domain.Rect{X: 100, Y: 50, Width: 1800, Height: 1000}
+	req, _ := fakeCatalog{}.Requirement("ZONED", 1, nil)
+	ref, err := domain.New(zoned, req, "researcher", now)
+	if err != nil || ref.Status != domain.Valid {
+		t.Fatalf("reference: %+v %v", ref, err)
+	}
+	ref.ID, ref.TestSubjectID, ref.RecordingID, ref.EnvironmentRevisionID = "ref", "other", "other rec", "rev"
+
+	store := &fakeStore{paradigm: "ZONED", stored: ref, others: []domain.Calibration{ref}}
+	c, err := New(store, fakeCatalog{}, clock).CalibrateFromReference(ctx, "subject", "rec", "tech", "ref", 1920, 1080, 12.5, -8)
+	if err != nil || c.Method != domain.Automatic || c.Status != domain.Valid || c.TestSubjectID != "subject" || c.RecordingID != "rec" ||
+		c.CreatedBy != "tech" || c.SupersedesID != "" || c.CameraID != ref.CameraID || c.ReferenceFrameUs != 0 {
+		t.Fatalf("copy: %+v %v", c, err)
+	}
+	if c.Fit[0].PixelX != ref.Fit[0].PixelX+12.5 || c.Fit[0].PixelY != ref.Fit[0].PixelY-8 || c.Fit[0].WorldX != ref.Fit[0].WorldX ||
+		c.Check[2].PixelX != ref.Check[2].PixelX+12.5 || c.Crop != (domain.Rect{X: 112, Y: 42, Width: 1801, Height: 1000}) {
+		t.Fatalf("the points and the crop move with the camera: %+v %+v %+v", c.Fit[0], c.Check[2], c.Crop)
+	}
+	if len(c.Zones) != 2 || *c.Zones[0].Pixels.Circle != (domain.Circle{X: 912.5, Y: 492, Radius: 40}) || c.Zones[1].Pixels.Polygon[2] != (domain.Vertex{X: 412.5, Y: 442}) ||
+		math.Abs(c.Zones[0].Centimeters.Circle.X-ref.Zones[0].Centimeters.Circle.X) > 1e-6 {
+		t.Fatalf("the zones move with the camera and keep their centimetres: %+v", c.Zones)
+	}
+	if ref.Zones[0].Pixels.Circle.X != 900 || ref.Crop.X != 100 {
+		t.Fatalf("the reference is untouched: %+v", ref)
+	}
+	// The crop is cut at the frame.
+	if in := ref.Moved(500, -500); in.Crop != (domain.Rect{X: 600, Y: 0, Width: 1320, Height: 550}) {
+		t.Fatalf("crop: %+v", in.Crop)
+	}
+
+	rejected, other, environment, copied, newer := ref, ref, ref, ref, ref
+	rejected.Status = domain.Rejected
+	copied.Method = domain.Automatic
+	newer.ID = "newer"
+	other.EnvironmentRevisionID = "another arena"
+	environment.TestSubjectID, environment.RecordingID = "", ""
+	for name, tc := range map[string]struct {
+		store         *fakeStore
+		reference     string
+		width, height int
+	}{
+		"unknown reference":     {&fakeStore{paradigm: "ZONED", stored: ref}, "nothing", 1920, 1080},
+		"rejected reference":    {&fakeStore{paradigm: "ZONED", stored: rejected}, "ref", 1920, 1080},
+		"another arena":         {&fakeStore{paradigm: "ZONED", stored: other}, "ref", 1920, 1080},
+		"an arena default":      {&fakeStore{paradigm: "ZONED", stored: environment}, "ref", 1920, 1080},
+		"a corrected reference": {&fakeStore{paradigm: "ZONED", stored: ref, others: []domain.Calibration{ref, newer}}, "ref", 1920, 1080},
+		"a copied calibration":  {&fakeStore{paradigm: "ZONED", stored: copied}, "ref", 1920, 1080},
+		"a zone per recording":  {&fakeStore{paradigm: "LABELLED", stored: ref}, "ref", 1920, 1080},
+		"another frame size":    {&fakeStore{paradigm: "ZONED", stored: ref}, "ref", 1280, 720},
+		"calibrated meanwhile":  {&fakeStore{paradigm: "ZONED", stored: ref, source: domain.SourceOverride}, "ref", 1920, 1080},
+		"shifted off the frame": {&fakeStore{paradigm: "ZONED", stored: ref, others: []domain.Calibration{ref}}, "ref", 1920, 1080},
+	} {
+		dx := 0.0
+		if name == "shifted off the frame" {
+			dx = 5000
+		}
+		_, err := New(tc.store, fakeCatalog{}, clock).CalibrateFromReference(ctx, "subject", "rec", "tech", tc.reference, tc.width, tc.height, dx, 0)
 		if !errors.Is(err, ErrAutomaticRefused) || slices.Contains(tc.store.calls, "CreateCalibration") {
 			t.Errorf("%s: err=%v calls=%v", name, err, tc.store.calls)
 		}

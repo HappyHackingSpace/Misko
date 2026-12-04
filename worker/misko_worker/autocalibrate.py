@@ -51,6 +51,7 @@ from scipy import ndimage
 
 from .geometry import Point, convex_hull
 from .video import CorruptVideo, frames, probe
+from .viewmatch import View, match, view_of
 
 # A candidate region must cover at least this fraction of the frame: the arena
 # dominates an overhead recording, while noise specks and props do not.
@@ -218,13 +219,19 @@ def _unfit(detection: TankDetection) -> str | None:
     return None
 
 
-def calibrate_from_video(proposal: dict, video: Path, samples: int = 9) -> dict:
+def calibrate_from_video(proposal: dict, video: Path, samples: int = 9, known: Sequence[tuple[dict, View]] = ()) -> dict:
     """The answer to an automatic calibration the API queued for a stored
-    video: a complete calibration (FIT and measured CHECK points, full-frame
-    pixels) for the API to validate and store, or {"detected": false,
-    "reason": ...}. Only apparatus whose calibration needs nothing drawn by
-    hand can be calibrated this way."""
-    if proposal.get("paradigmKey") != "MWM":
+    video, or {"detected": false, "reason": ...}.
+
+    known are calibrations of the same arena with the view of the video each
+    was made on. When the video shows one of those views, the answer names
+    that calibration ("match", with the camera's shift in pixels) and the API
+    copies it: any apparatus, whatever was drawn by hand on it. Otherwise the
+    apparatus is measured: a complete calibration (FIT and measured CHECK
+    points, full-frame pixels) for the API to validate and store, which only
+    the MWM tank allows, since nothing in its calibration is drawn by hand."""
+    measurable = proposal.get("paradigmKey") == "MWM"
+    if not known and not measurable:
         return {"detected": False, "reason": "UNSUPPORTED_APPARATUS"}
     try:
         info = probe(video)
@@ -233,6 +240,19 @@ def calibrate_from_video(proposal: dict, video: Path, samples: int = 9) -> dict:
         images = sample_frames(video, samples)
     except CorruptVideo as error:
         return {"detected": False, "reason": str(error)}
+    view = view_of(images) if known else None
+    matches = [(found, reference) for reference, calibrated in known if (found := match(view, calibrated, reference.get("zones") or ())) is not None]
+    if matches:
+        found, reference = max(matches, key=lambda pair: pair[0].score)
+        return {
+            "detected": True,
+            "frameWidth": info.width,
+            "frameHeight": info.height,
+            "confidence": found.score,
+            "match": {"calibrationId": reference["calibrationId"], "score": found.score, "shiftX": found.shift_x, "shiftY": found.shift_y},
+        }
+    if not measurable:
+        return {"detected": False, "reason": "NO_KNOWN_VIEW"}
     diameter = (proposal.get("parameters") or {}).get("tank_diameter_cm")
     tank = detect_tank(images) if diameter else None
     if tank is None:

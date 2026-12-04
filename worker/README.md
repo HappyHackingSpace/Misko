@@ -183,6 +183,20 @@ check points stay the researcher's to measure.
 
 ### Automatic calibration
 
+A proposal on a video may list `references`: videos of the same arena that a
+researcher calibrated. `misko_worker/viewmatch.py` compares the camera view of
+the video with each: the edge map of the static background (median of 9
+frames) on a grid about 320 cells wide, by the peak of the normalized
+cross-correlation. Recordings of one view score above 0.8 on real lab footage
+and other rooms below 0.3; a match needs 0.7, the same frame size, a shift of
+at most 3 % of the frame (a nudged camera, answered in pixels) and the same
+score around every zone drawn on the reference, so a moved object is no match.
+The answer then names that calibration (`match`) and the API copies it. Each
+reference video is read once per worker process, and one that cannot be read
+is skipped. This is tried first and works for every paradigm the API sends
+references for (not NOVEL_OBJECT, whose zones name the novel object of each
+recording); what follows only applies when no view matched.
+
 A proposal that carries a `video` instead of a frame is an automatic
 calibration: the API queued it for an animal whose video has nothing
 calibrated, and stores the answer as that animal's calibration without a

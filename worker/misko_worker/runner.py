@@ -10,11 +10,12 @@ from typing import Any
 
 from . import ALGORITHM_VERSION, TIME_MAPPING_VERSION
 from .api import ApiError, WorkerApi
-from .autocalibrate import calibrate_from_video, propose_from_frame
+from .autocalibrate import calibrate_from_video, propose_from_frame, sample_frames
 from .pipeline import NonRetryable, analyze, check_supported, trajectory_document
 from .storage import StorageError, crc32c_base64, download, upload
 from .tracking import TrackerSettings
 from .video import CorruptVideo
+from .viewmatch import View, view_of
 
 log = logging.getLogger("misko_worker")
 
@@ -89,7 +90,8 @@ def run_once(api: WorkerApi, work_dir: Path, heartbeat_s: float = 60.0, settings
 
 def propose_once(api: WorkerApi, work_dir: Path) -> bool:
     """Detects the apparatus for one calibration proposal: on the reference
-    frame it carries, or on its stored video for an automatic calibration. A
+    frame it carries, or on its stored video for an automatic calibration,
+    first against the calibrated videos of the same arena it references. A
     proposal whose answer is refused (a lost lease) or whose video could not
     be fetched is left to its next attempt."""
     proposal = api.claim_proposal()
@@ -99,9 +101,10 @@ def propose_once(api: WorkerApi, work_dir: Path) -> bool:
     try:
         if proposal.get("video"):
             with tempfile.TemporaryDirectory(dir=work_dir) as scratch:
+                known = _known_views(api, proposal.get("references") or (), Path(scratch))
                 source = Path(scratch) / "source"
                 download(api.absolute(proposal["video"]["url"]), source)
-                result = calibrate_from_video(proposal, source)
+                result = calibrate_from_video(proposal, source, known=known)
         else:
             result = propose_from_frame(proposal)
     except StorageError as error:
@@ -116,6 +119,32 @@ def propose_once(api: WorkerApi, work_dir: Path) -> bool:
     except ApiError as error:
         log.warning("proposal answer refused", extra={"run": proposal_id, "attempt": attempt, "code": error.code})
     return True
+
+
+# The views of calibrated videos by calibration id. Hundreds of videos are
+# compared with the same few, so each is fetched once per worker process.
+_views: dict[str, View] = {}
+_MAX_VIEWS = 256
+
+
+def _known_views(api: WorkerApi, references: Any, scratch: Path) -> list[tuple[dict, View]]:
+    """The calibrations a video may be matched with, each with the view of
+    the video it was made on. A video that cannot be read is no reference."""
+    known = []
+    for reference in references:
+        key = reference["calibrationId"]
+        if key not in _views:
+            source = scratch / "reference"
+            try:
+                download(api.absolute(reference["video"]["url"]), source)
+                view = view_of(sample_frames(source, 9))
+            except (StorageError, CorruptVideo):
+                continue
+            if len(_views) >= _MAX_VIEWS:
+                _views.pop(next(iter(_views)))
+            _views[key] = view
+        known.append((reference, _views[key]))
+    return known
 
 
 def _process(api: WorkerApi, job: dict[str, Any], scratch: Path, beat: _Heartbeat, settings: TrackerSettings) -> dict[str, Any]:

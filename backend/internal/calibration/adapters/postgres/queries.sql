@@ -50,6 +50,29 @@ FOR NO KEY UPDATE;
 -- name: ListOverrides :many
 SELECT * FROM misko.calibrations WHERE test_subject_id = @test_subject_id ORDER BY created_at, id;
 
+-- The calibrated videos of an animal's arena: per animal and video the latest
+-- calibration decides, and it counts when a researcher made it and it is
+-- VALID. One per video (animals of one video share its view), newest first,
+-- without the animal's own video.
+-- name: ListReferences :many
+SELECT picked.id, picked.video_asset_id
+FROM (
+    SELECT DISTINCT ON (latest.recording_id) latest.id, r.video_asset_id, latest.created_at
+    FROM (
+        SELECT DISTINCT ON (c.test_subject_id, c.recording_id) c.id, c.recording_id, c.status, c.method, c.created_at
+        FROM misko.calibrations c
+        JOIN misko.test_subjects s ON s.environment_revision_id = c.environment_revision_id
+        WHERE s.id = @test_subject_id AND c.test_subject_id IS NOT NULL AND c.recording_id <> @recording_id
+        ORDER BY c.test_subject_id, c.recording_id, c.created_at DESC, c.id DESC
+    ) latest
+    JOIN misko.test_recordings r ON r.id = latest.recording_id
+    JOIN misko.video_assets a ON a.id = r.video_asset_id
+    WHERE latest.status = 'VALID' AND latest.method = 'MANUAL' AND a.status = 'VERIFIED'
+    ORDER BY latest.recording_id, latest.created_at DESC
+) picked
+ORDER BY picked.created_at DESC, picked.id DESC
+LIMIT @max_rows;
+
 -- name: ListEnvironmentCalibrations :many
 SELECT * FROM misko.calibrations
 WHERE environment_revision_id = @environment_revision_id AND test_subject_id IS NULL AND trial_id IS NULL

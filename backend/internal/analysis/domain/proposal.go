@@ -43,13 +43,19 @@ type Proposal struct {
 	CalibrationID   string
 	Status          Status
 	Attempt         int
-	WorkerID        string
-	LeaseExpiresAt  *time.Time
-	Result          json.RawMessage
-	FailureReason   string
-	CreatedBy       string
-	CreatedAt       time.Time
-	FinishedAt      *time.Time
+	// PriorAttempts is the attempt count when the proposal was last queued
+	// again; the attempt limit counts from there.
+	PriorAttempts  int
+	WorkerID       string
+	LeaseExpiresAt *time.Time
+	// ClaimedAt is when the current attempt was leased: what was calibrated
+	// after it was not among the videos the worker compared.
+	ClaimedAt     *time.Time
+	Result        json.RawMessage
+	FailureReason string
+	CreatedBy     string
+	CreatedAt     time.Time
+	FinishedAt    *time.Time
 }
 
 // NewProposal validates a frame by its magic bytes, so the worker never
@@ -103,11 +109,11 @@ func (p Proposal) OnVideo() bool { return p.VideoAssetID != "" }
 // Claim leases a queued proposal, or one whose lease expired with attempts left.
 func (p Proposal) Claim(workerID string, now time.Time, lease time.Duration) (Proposal, error) {
 	expired := p.Status == Running && p.LeaseExpiresAt != nil && !now.Before(*p.LeaseExpiresAt)
-	if (p.Status != Queued && !expired) || p.Attempt >= MaxProposalAttempts {
+	if (p.Status != Queued && !expired) || p.Attempt-p.PriorAttempts >= MaxProposalAttempts {
 		return Proposal{}, ErrNotClaimable
 	}
 	until := now.Add(lease)
-	p.Status, p.Attempt, p.WorkerID, p.LeaseExpiresAt = Running, p.Attempt+1, workerID, &until
+	p.Status, p.Attempt, p.WorkerID, p.LeaseExpiresAt, p.ClaimedAt = Running, p.Attempt+1, workerID, &until, &now
 	return p, nil
 }
 
@@ -140,7 +146,8 @@ type DetectedPoint struct {
 }
 
 // Detection is a worker's answer to a proposal on a video: a complete
-// calibration measured on its frames, or the reason there is none.
+// calibration measured on its frames, the calibrated video whose camera view
+// it recognised, or the reason there is neither.
 type Detection struct {
 	Detected    bool   `json:"detected"`
 	Reason      string `json:"reason"`
@@ -151,6 +158,18 @@ type Detection struct {
 		FitPoints        []DetectedPoint `json:"fitPoints"`
 		CheckPoints      []DetectedPoint `json:"checkPoints"`
 	} `json:"calibration"`
+	// Match is set instead of Calibration when the worker recognised the
+	// camera view of a calibrated video the claim referenced.
+	Match *ViewMatch `json:"match"`
+}
+
+// ViewMatch names the calibration of the recognised view and how far the
+// camera moved since, in pixels to add to that calibration's pixels.
+type ViewMatch struct {
+	CalibrationID string  `json:"calibrationId"`
+	Score         float64 `json:"score"`
+	ShiftX        float64 `json:"shiftX"`
+	ShiftY        float64 `json:"shiftY"`
 }
 
 // Detection reads the answer of a proposal on a video.

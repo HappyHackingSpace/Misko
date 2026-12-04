@@ -22,12 +22,13 @@ func TestRequirementsListThePublishedCalibratedZones(t *testing.T) {
 		bounds     *domain.Bounds
 	}{
 		"NOVEL_OBJECT": {map[string]float64{"arena_width_cm": 50, "arena_height_cm": 40},
-			[]domain.ZoneRequirement{{Key: "novel_object", Required: true}, {Key: "familiar_object", Required: true}}, &domain.Bounds{MaxX: 50, MaxY: 40}},
+			[]domain.ZoneRequirement{{Key: "novel_object", Required: true, PerRecording: true}, {Key: "familiar_object", Required: true, PerRecording: true}}, &domain.Bounds{MaxX: 50, MaxY: 40}},
 		"POLE":      {map[string]float64{"pole_length_cm": 50}, []domain.ZoneRequirement{{Key: "pole", Required: true}, {Key: "base", Required: true}}, nil},
 		"TREADMILL": {map[string]float64{"lane_length_cm": 40}, []domain.ZoneRequirement{{Key: "shock_grid", Required: true}}, nil},
 	} {
 		req, err := New().Requirement(key, 1, tc.parameters)
-		if err != nil || !req.Required || req.ToleranceCm != 2 || !slices.Equal(req.Zones, tc.zones) ||
+		// Only the novel object test labels its zones for each recording.
+		if err != nil || !req.Required || req.ToleranceCm != 2 || !slices.Equal(req.Zones, tc.zones) || req.Transferable() == (key == "NOVEL_OBJECT") ||
 			(req.Bounds == nil) != (tc.bounds == nil) || (req.Bounds != nil && *req.Bounds != *tc.bounds) {
 			t.Fatalf("%s: %+v %v", key, req, err)
 		}

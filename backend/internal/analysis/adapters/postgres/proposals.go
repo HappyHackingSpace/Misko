@@ -93,6 +93,7 @@ func (s *Store) UpdateProposal(ctx context.Context, p domain.Proposal) (domain.P
 	row, err := s.queries.UpdateProposal(ctx, sqlcgen.UpdateProposalParams{
 		ID: p.ID, Status: string(p.Status), Attempt: int32(p.Attempt), WorkerID: optional(p.WorkerID), LeaseExpiresAt: p.LeaseExpiresAt,
 		Result: result, FailureReason: optional(p.FailureReason), FinishedAt: p.FinishedAt, CalibrationID: optional(p.CalibrationID),
+		ClaimedAt: p.ClaimedAt,
 	})
 	if err != nil {
 		return domain.Proposal{}, translate(err, application.ErrProposalNotFound, "update proposal")
@@ -110,6 +111,7 @@ func toProposal(r sqlcgen.MiskoCalibrationProposal) (domain.Proposal, error) {
 		FrameType: text(r.FrameType), VideoAssetID: text(r.VideoAssetID), TestSubjectID: text(r.TestSubjectID), RecordingID: text(r.RecordingID),
 		CalibrationID: text(r.CalibrationID),
 		Status:        domain.Status(r.Status), Attempt: int(r.Attempt), LeaseExpiresAt: r.LeaseExpiresAt, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt,
+		ClaimedAt: r.ClaimedAt, PriorAttempts: int(r.PriorAttempts),
 	}
 	p.WorkerID, p.FailureReason = text(r.WorkerID), text(r.FailureReason)
 	if r.Result != nil {

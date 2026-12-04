@@ -321,6 +321,35 @@ def test_a_proposal_with_a_video_is_calibrated_from_the_stored_video(tmp_path: P
     assert len(cloud.proposal_results) == 1
 
 
+# A video of an arena that already has a calibrated video is compared with
+# it before anything is detected: here NOVEL_OBJECT, which no detector can
+# calibrate alone. The calibrated video is read once per worker.
+def test_a_proposal_names_the_calibration_of_the_view_it_recognises(tmp_path: Path) -> None:
+    from misko_worker import runner
+
+    scene, _ = scenes.novel_object()
+    source = tmp_path / "nor.mp4"
+    synthetic.render(source, synthetic.regular(2.0), scenes.nor_walk, scene=scene)
+    cloud = FakeCloud(source.read_bytes(), [])
+    proposal = {"id": "p-1", "attempt": 1, "paradigmKey": "NOVEL_OBJECT", "paradigmVersion": 1, "parameters": {},
+                "video": {"url": "/gcs/source?generation=42"},
+                "references": [{"calibrationId": "c-gone", "video": {"url": "/gcs/missing"}, "zones": []},
+                               {"calibrationId": "c-9", "video": {"url": "/gcs/source?generation=42"}, "zones": []}]}
+    cloud.proposals = [proposal]
+    api = WorkerApi(f"http://127.0.0.1:{cloud.port}", TOKEN)
+    runner._views.clear()
+    assert run_once(api, tmp_path) is True
+    ((_, answer),) = cloud.proposal_results
+    assert answer["result"]["detected"] and answer["result"]["match"]["calibrationId"] == "c-9"
+    assert "calibration" not in answer["result"] and list(runner._views) == ["c-9"]
+
+    # Without a reference nothing can calibrate this apparatus.
+    cloud.proposals = [{**proposal, "id": "p-2", "references": []}]
+    assert run_once(api, tmp_path) is True
+    assert cloud.proposal_results[1][1]["result"] == {"detected": False, "reason": "UNSUPPORTED_APPARATUS"}
+    runner._views.clear()
+
+
 def arena_jpeg() -> bytes:
     """The tilted bright arena of the autocalibrate tests as one JPEG frame."""
     from tests.test_autocalibrate import ARENA_CORNERS, arena_frames

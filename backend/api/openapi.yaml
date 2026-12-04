@@ -2554,8 +2554,9 @@ paths:
       summary: Lease the oldest calibration proposal for a supported paradigm version, with its frame or video (worker token)
       description: >-
         Answers 204 when none is queued. A proposal carries either the reference frame the panel uploaded or a signed
-        read of a stored video, for an automatic calibration. A lease lasts 2 minutes for a frame and 15 minutes for
-        a video; an expired one is claimed again, at most 3 attempts.
+        read of a stored video, for an automatic calibration. A proposal on a video also lists the calibrated
+        videos of the same arena (references): a video with the camera view of one takes its calibration. A lease
+        lasts 2 minutes for a frame and 15 minutes for a video; an expired one is claimed again, at most 3 attempts.
       security: [{worker: []}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false}}}}
       responses:
@@ -2586,7 +2587,10 @@ paths:
                     For a proposal on a video it is {"detected": true, "frameWidth", "frameHeight", "calibration":
                     {"measurementPlane", "fitPoints", "checkPoints"}} with points in full-frame pixels and centimetres;
                     the API stores it as the animal's AUTOMATIC calibration, VALID or REJECTED by its CHECK points, and
-                    fails the proposal when it cannot be stored.
+                    fails the proposal when it cannot be stored. When the video shows the camera view of a referenced
+                    calibration, "match": {"calibrationId", "score", "shiftX", "shiftY"} replaces "calibration": the API
+                    copies that calibration with its zones, its pixels moved by the shift, when it was among the
+                    references and is still the researcher's latest on its video.
       responses:
         '200': {description: Stored, content: {application/json: {schema: {$ref: '#/components/schemas/CalibrationProposal'}}}}
         '400': {$ref: '#/components/responses/Problem'}
@@ -3706,6 +3710,26 @@ components:
           required: [url]
           properties:
             url: {type: string, description: Signed read of the stored video; a path on the API with local storage}
+        references:
+          type: array
+          maxItems: 16
+          description: >-
+            Videos of the same arena that a researcher calibrated, newest first, for a proposal on a video. Absent
+            when there is none, and for a paradigm whose zones are drawn for each recording (NOVEL_OBJECT).
+          items:
+            type: object
+            required: [calibrationId, video, zones]
+            properties:
+              calibrationId: {type: string, format: uuid}
+              video:
+                type: object
+                required: [url]
+                properties:
+                  url: {type: string, description: Signed read of the calibrated video}
+              zones:
+                type: array
+                description: The zones drawn with that calibration; the view must also match around each
+                items: {$ref: '#/components/schemas/CalibrationZone'}
     TrialInput:
       type: object
       additionalProperties: false
