@@ -21,7 +21,7 @@ name: DEPLOY
 #   SITE_ADDRESS (Variables sekmesi, secret değil)
 #                          HTTPS için genel hostname. DNS A kaydı sunucuyu
 #                          göstermeli, firewall'da 80 ve 443 açık olmalı. Boşsa
-#                          Caddy kurulmaz, TLS'siz :80 kalır.
+#                          Caddy kurulmaz, TLS olmadan :80 kalır.
 #
 # Videolar sunucunun diskinde, `videos` Docker volume'unda tutulur.
 #
