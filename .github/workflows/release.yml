@@ -38,9 +38,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: backend,  context: ./backend,  platform: linux/amd64, runner: ubuntu-latest }
+          - { name: backend,  context: ./backend,  platform: linux/amd64, runner: hhs }
           - { name: backend,  context: ./backend,  platform: linux/arm64, runner: ubuntu-24.04-arm }
-          - { name: frontend, context: ./frontend, platform: linux/amd64, runner: ubuntu-latest }
+          - { name: frontend, context: ./frontend, platform: linux/amd64, runner: hhs }
           - { name: frontend, context: ./frontend, platform: linux/arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@v7
@@ -83,7 +83,7 @@ jobs:
   merge:
     name: Manifest list (${{ matrix.name }})
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'hhs' }}
     strategy:
       matrix:
         name: [backend, frontend]

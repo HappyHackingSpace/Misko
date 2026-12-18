@@ -25,7 +25,7 @@ permissions:
 jobs:
   lint-and-build:
     name: Lint & build
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'hhs' }}
     defaults:
       run:
         working-directory: frontend
@@ -56,7 +56,7 @@ jobs:
 
   browser:
     name: Browser tests (${{ matrix.project }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'hhs' }}
     # One job per engine: the specs change the seeded studies (results are
     # reviewed, doses recorded), so every engine needs its own freshly seeded
     # server, which each `playwright test` run starts.
@@ -116,7 +116,7 @@ jobs:
 
   docker:
     name: Docker build
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'hhs' }}
     needs: lint-and-build
     steps:
       - uses: actions/checkout@v7.0.1
