@@ -56,7 +56,8 @@ jobs:
 
   browser:
     name: Browser tests (${{ matrix.project }})
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'hhs' }}
+    # The hhs runners' CPUs are too slow for these timing-sensitive WebKit tests; hosted runners are free here.
+    runs-on: ubuntu-latest
     # One job per engine: the specs change the seeded studies (results are
     # reviewed, doses recorded), so every engine needs its own freshly seeded
     # server, which each `playwright test` run starts.
