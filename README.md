@@ -5,6 +5,8 @@
   </picture>
 </h1>
 
+English · [Kurmancî](README.kmr.md)
+
 Behavioral test management system for laboratory mice.
 
 Mişko manages, from a single place, the behavioral experiments run on mice in
