@@ -324,7 +324,7 @@ def test_a_proposal_with_a_video_is_calibrated_from_the_stored_video(tmp_path: P
 # A video of an arena that already has a calibrated video is compared with
 # it before anything is detected: here NOVEL_OBJECT, which no detector can
 # calibrate alone. The calibrated video is read once per worker.
-def test_a_proposal_names_the_calibration_of_the_view_it_recognises(tmp_path: Path) -> None:
+def test_a_proposal_names_the_calibration_of_the_view_it_recognises(tmp_path: Path, monkeypatch) -> None:
     from misko_worker import runner
 
     scene, _ = scenes.novel_object()
@@ -347,7 +347,13 @@ def test_a_proposal_names_the_calibration_of_the_view_it_recognises(tmp_path: Pa
     cloud.proposals = [{**proposal, "id": "p-2", "references": []}]
     assert run_once(api, tmp_path) is True
     assert cloud.proposal_results[1][1]["result"] == {"detected": False, "reason": "UNSUPPORTED_APPARATUS"}
+
+    # A reference that decodes to no frame is no reference, and no crash.
     runner._views.clear()
+    monkeypatch.setattr(runner, "sample_frames", lambda *_: [])
+    cloud.proposals = [{**proposal, "id": "p-3"}]
+    assert run_once(api, tmp_path) is True
+    assert cloud.proposal_results[2][1]["result"]["reason"] == "UNSUPPORTED_APPARATUS" and not runner._views
 
 
 def arena_jpeg() -> bytes:
